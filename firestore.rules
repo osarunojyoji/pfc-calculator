@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\- ]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity validation functions
+    function isValidUser(data) {
+      return data.currentDate is string && data.currentDate.size() <= 100
+        && data.goals is map
+        && data.goals.calories is number && data.goals.calories >= 0 && data.goals.calories <= 20000
+        && data.goals.protein is number && data.goals.protein >= 0 && data.goals.protein <= 1000
+        && data.goals.fat is number && data.goals.fat >= 0 && data.goals.fat <= 1000
+        && data.goals.carbs is number && data.goals.carbs >= 0 && data.goals.carbs <= 1000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFoodItem(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.protein is number && data.protein >= 0 && data.protein <= 1000
+        && data.fat is number && data.fat >= 0 && data.fat <= 1000
+        && data.carbs is number && data.carbs >= 0 && data.carbs <= 1000
+        && data.calories is number && data.calories >= 0 && data.calories <= 20000
+        && (!('mealType' in data) || (data.mealType is string && data.mealType in ['朝食', '昼食', '夕食', '間食']))
+        && data.createdAt == request.time;
+    }
+
+    function isValidDailyHistory(data) {
+      return data.date is string && data.date.size() <= 100
+        && data.protein is number && data.protein >= 0 && data.protein <= 1000
+        && data.fat is number && data.fat >= 0 && data.fat <= 1000
+        && data.carbs is number && data.carbs >= 0 && data.carbs <= 1000
+        && data.calories is number && data.calories >= 0 && data.calories <= 20000
+        && data.createdAt == request.time;
+    }
+
+    // Rules for users collection
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasAny(['goals', 'currentDate', 'updatedAt'])
+      );
+      allow delete: if false;
+
+      // Rules for user's logged food items subcollection
+      match /items/{itemId} {
+        allow list, get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(itemId) && isValidFoodItem(incoming());
+        allow update: if isOwner(userId) && isValidId(itemId) && isValidFoodItem(incoming()) && (
+          incoming().diff(existing()).affectedKeys().hasAny(['name', 'protein', 'fat', 'carbs', 'calories', 'createdAt', 'mealType'])
+        );
+        allow delete: if isOwner(userId);
+      }
+
+      // Rules for user's favorites subcollection
+      match /favorites/{favId} {
+        allow list, get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(favId) && isValidFoodItem(incoming());
+        allow update: if isOwner(userId) && isValidId(favId) && isValidFoodItem(incoming()) && (
+          incoming().diff(existing()).affectedKeys().hasAny(['name', 'protein', 'fat', 'carbs', 'calories', 'createdAt', 'mealType'])
+        );
+        allow delete: if isOwner(userId);
+      }
+
+      // Rules for user's historical daily summaries subcollection
+      match /history/{historyId} {
+        allow list, get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(historyId) && isValidDailyHistory(incoming());
+        allow update: if isOwner(userId) && isValidId(historyId) && isValidDailyHistory(incoming()) && (
+          incoming().diff(existing()).affectedKeys().hasAny(['date', 'protein', 'fat', 'carbs', 'calories', 'createdAt'])
+        );
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

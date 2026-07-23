@@ -1,0 +1,8 @@
+{
+  "name": "PFC Calculator",
+  "description": "カロリーとPFC（タンパク質・脂質・炭水化物）のバランスを簡単に計算できるアプリケーション",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

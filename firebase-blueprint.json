@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User document containing goals and sync info",
+      "type": "object",
+      "properties": {
+        "goals": {
+          "type": "object",
+          "description": "Nutritional goals"
+        },
+        "currentDate": {
+          "type": "string",
+          "description": "Date string for current day"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["goals", "currentDate", "updatedAt"]
+    },
+    "FoodItem": {
+      "title": "FoodItem",
+      "description": "A food item with macro details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "protein": { "type": "number" },
+        "fat": { "type": "number" },
+        "carbs": { "type": "number" },
+        "calories": { "type": "number" },
+        "mealType": { "type": "string", "enum": ["朝食", "昼食", "夕食", "間食"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "protein", "fat", "carbs", "calories", "createdAt"]
+    },
+    "DailyHistory": {
+      "title": "DailyHistory",
+      "description": "A day's summary of macros and calories",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "fat": { "type": "number" },
+        "carbs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "calories", "protein", "fat", "carbs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Individual user preferences and goals"
+    },
+    "users/{userId}/items/{itemId}": {
+      "schema": "FoodItem",
+      "description": "Today's logged food items for the user"
+    },
+    "users/{userId}/favorites/{favId}": {
+      "schema": "FoodItem",
+      "description": "Saved favorite food items"
+    },
+    "users/{userId}/history/{historyId}": {
+      "schema": "DailyHistory",
+      "description": "Historical daily summaries"
+    }
+  }
+}
