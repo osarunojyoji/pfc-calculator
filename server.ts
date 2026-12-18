@@ -1,21 +1,41 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentParameters } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
 
-// How long to wait for Gemini before giving up, so the user isn't left waiting for minutes.
-const TEXT_TIMEOUT_MS = 30_000;
-const IMAGE_TIMEOUT_MS = 45_000;
+// Models: a fast, light model first; if it fails or is slow, try a stronger one once.
+// Either can be changed in the host's environment settings without touching the code.
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
+const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash";
 
-const getGenAIClient = (timeoutMs = TEXT_TIMEOUT_MS) => {
+// How long to wait for each model before giving up, so the user isn't left waiting for minutes.
+const TIMEOUTS = {
+  text: { primary: 20_000, fallback: 25_000 },
+  image: { primary: 30_000, fallback: 35_000 },
+};
+
+const getGenAIClient = (timeoutMs: number) => {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY_MISSING");
   }
   return new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
+};
+
+const generateWithFallback = async (
+  isImage: boolean,
+  params: Omit<GenerateContentParameters, "model">,
+) => {
+  const limits = isImage ? TIMEOUTS.image : TIMEOUTS.text;
+  try {
+    return await getGenAIClient(limits.primary).models.generateContent({ ...params, model: PRIMARY_MODEL });
+  } catch (error: any) {
+    console.warn(`[gemini] ${PRIMARY_MODEL} failed (${error?.message || error}); retrying with ${FALLBACK_MODEL}`);
+    return await getGenAIClient(limits.fallback).models.generateContent({ ...params, model: FALLBACK_MODEL });
+  }
 };
 
 // Looking up nutrition values doesn't need deep reasoning; less thinking answers faster.
@@ -48,10 +68,8 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+      const response = await generateWithFallback(!!req.body?.image, {
         contents: [
           {
             role: "user",
@@ -154,10 +172,8 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+      const response = await generateWithFallback(!!req.body?.image, {
         contents: [
           {
             role: "user",
@@ -261,7 +277,6 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       // MIMEタイプのサニタイズ（フロントエンドからの不正値や空値へのフォールバック）
       let finalMimeType = mimeType || "image/jpeg";
@@ -288,8 +303,7 @@ async function startServer() {
 出力はプログラムでパースするため、指定されたJSONスキーマに従って出力してください。`,
       };
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+      const response = await generateWithFallback(!!req.body?.image, {
         contents: [
           {
             role: "user",
@@ -398,7 +412,6 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       let finalMimeType = mimeType || "image/jpeg";
       if (!finalMimeType.startsWith("image/")) {
@@ -418,8 +431,7 @@ async function startServer() {
 出力はプログラムでパースするため、指定されたJSONスキーマに従って出力してください。`,
       };
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+      const response = await generateWithFallback(!!req.body?.image, {
         contents: [
           {
             role: "user",
