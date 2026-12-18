@@ -47,11 +47,13 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('today');
 
-  // Camera-first: the scanner opens on launch unless turned off in Settings.
-  const [scanOnLaunch, setScanOnLaunch] = useState(() => localStorage.getItem('pfc_scan_on_launch') !== '0');
+  // The app opens on 今日. The scanner opens on launch only if turned on in Settings.
+  // (New key: the old 'pfc_scan_on_launch' defaulted to on and was saved as '1' for everyone.)
+  const [scanOnLaunch, setScanOnLaunch] = useState(() => localStorage.getItem('pfc_scan_on_launch_v2') === '1');
   const [scanOpen, setScanOpen] = useState(scanOnLaunch);
   useEffect(() => {
-    localStorage.setItem('pfc_scan_on_launch', scanOnLaunch ? '1' : '0');
+    localStorage.setItem('pfc_scan_on_launch_v2', scanOnLaunch ? '1' : '0');
+    localStorage.removeItem('pfc_scan_on_launch');
   }, [scanOnLaunch]);
   
   const [goals, setGoals] = useState(() => {
@@ -75,6 +77,7 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('root');
   const [settingsEntry, setSettingsEntry] = useState<SettingsPage>('root');
   const [settingsDir, setSettingsDir] = useState(1);
+  const settingsBodyRef = useRef<HTMLDivElement>(null);
 
   const openSettings = (page: SettingsPage = 'root') => {
     if (page === 'goals') setGoalInputs(goals);
@@ -2511,26 +2514,34 @@ export default function App() {
             )
           }
         >
-          <AnimatePresence mode="popLayout" initial={false} custom={settingsDir}>
-            <motion.div
-              key={settingsPage}
+          {/* One page at a time: the old page slides out and fades before the new one comes in,
+              so the two (both transparent) never overlap. The new page starts at the top. */}
+          <div ref={settingsBodyRef}>
+            <AnimatePresence
+              mode="wait"
+              initial={false}
               custom={settingsDir}
-              variants={{
-                enter: (d: number) => ({ x: d > 0 ? '100%' : '-25%', opacity: d > 0 ? 1 : 0.5 }),
-                center: { x: 0, opacity: 1 },
-                exit: (d: number) => ({ x: d > 0 ? '-25%' : '100%', opacity: d > 0 ? 0.5 : 1 }),
-              }}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={{ type: 'spring', stiffness: 380, damping: 40 }}
-              className="space-y-7"
+              onExitComplete={() => settingsBodyRef.current?.parentElement?.scrollTo({ top: 0 })}
             >
-              {settingsPage === 'root' && renderSettingsRoot()}
-              {settingsPage === 'goals' && renderSettingsGoals()}
-              {settingsPage === 'backup' && renderSettingsBackup()}
-            </motion.div>
-          </AnimatePresence>
+              <motion.div
+                key={settingsPage}
+                custom={settingsDir}
+                variants={{
+                  enter: (d: number) => ({ x: d > 0 ? 36 : -36, opacity: 0 }),
+                  center: { x: 0, opacity: 1, transition: { duration: 0.22, ease: [0.2, 0.8, 0.2, 1] } },
+                  exit: (d: number) => ({ x: d > 0 ? -36 : 36, opacity: 0, transition: { duration: 0.12, ease: 'easeIn' } }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className="space-y-7"
+              >
+                {settingsPage === 'root' && renderSettingsRoot()}
+                {settingsPage === 'goals' && renderSettingsGoals()}
+                {settingsPage === 'backup' && renderSettingsBackup()}
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </Sheet>
 
         {/* Edit a past day */}
