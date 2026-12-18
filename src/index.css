@@ -89,6 +89,9 @@
   --color-p: var(--p);
   --color-f: var(--f);
   --color-c: var(--c);
+  /* Scan (camera) accent: always on a dark viewfinder or as a filled button */
+  --color-scan: #c6f432;
+  --color-scan-ink: #0b0c0b;
 
   --shadow-card: var(--shadow-card);
   --shadow-float: var(--shadow-float);

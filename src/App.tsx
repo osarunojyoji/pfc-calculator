@@ -15,6 +15,7 @@ import {
 } from './ui/primitives';
 import { TopBar, LargeTitle, TabBar, Toast, Sheet, BarButton, ActionSheet } from './ui/chrome';
 import { usePalette } from './ui/palette';
+import { ScanScreen, FoodDraft } from './scan/ScanScreen';
 
 type Tab = 'today' | 'add' | 'micro' | 'history';
 type MealType = '朝食' | '昼食' | '夕食' | '間食';
@@ -45,6 +46,13 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('today');
+
+  // Camera-first: the scanner opens on launch unless turned off in Settings.
+  const [scanOnLaunch, setScanOnLaunch] = useState(() => localStorage.getItem('pfc_scan_on_launch') !== '0');
+  const [scanOpen, setScanOpen] = useState(scanOnLaunch);
+  useEffect(() => {
+    localStorage.setItem('pfc_scan_on_launch', scanOnLaunch ? '1' : '0');
+  }, [scanOnLaunch]);
   
   const [goals, setGoals] = useState(() => {
     try {
@@ -461,6 +469,51 @@ export default function App() {
         handleFirestoreError(error, OperationType.WRITE, `users/${auth.currentUser.uid}/items/${newItem.id}`);
       }
     }
+  };
+
+  // Record what the scanner collected: same item shape and saving as the form.
+  const commitScanItems = async (drafts: FoodDraft[], mealType: MealType) => {
+    const newItems: FoodItem[] = drafts.map(d => ({ ...d, id: crypto.randomUUID(), mealType }));
+    setItems(prev => [...newItems, ...prev]);
+    setScanOpen(false);
+    setActiveTab('today');
+    haptic(12);
+    setBackupMessage({
+      text:
+        newItems.length === 1
+          ? `「${newItems[0].name}」を${mealType}に記録しました`
+          : `${newItems.length}品を${mealType}に記録しました`,
+      type: 'success',
+    });
+    if (auth.currentUser) {
+      const uid = auth.currentUser.uid;
+      for (const item of newItems) {
+        try {
+          await setDoc(doc(db, 'users', uid, 'items', item.id), { ...item, createdAt: serverTimestamp() });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `users/${uid}/items/${item.id}`);
+        }
+      }
+    }
+  };
+
+  // Open one scanned item in the full record form for fine-tuning.
+  const editScanItem = (d: FoodDraft, mealType: MealType) => {
+    setInputType('single');
+    setDetectedItemsList([]);
+    setName(d.name);
+    setProtein(String(d.protein));
+    setFat(String(d.fat));
+    setCarbs(String(d.carbs));
+    setCalories(String(d.calories));
+    setFiber(String(d.fiber ?? 0));
+    setSalt(String(d.salt ?? 0));
+    setVitaminC(String(d.vitaminC ?? 0));
+    setCalcium(String(d.calcium ?? 0));
+    setIron(String(d.iron ?? 0));
+    setDraftMealType(mealType);
+    setScanOpen(false);
+    setActiveTab('add');
   };
 
   const removeFavorite = async (id: string) => {
@@ -2165,6 +2218,43 @@ export default function App() {
       </div>
 
       <div>
+        <GroupLabel>カメラ</GroupLabel>
+        <List inset={58}>
+          <div className="ios-row flex min-h-11 items-center gap-3 px-4 py-2.5">
+            <IconTile><Camera size={17} /></IconTile>
+            <label htmlFor="scan-on-launch" className="min-w-0 flex-1 cursor-pointer text-body text-label">
+              起動時にカメラを開く
+            </label>
+            <button
+              id="scan-on-launch"
+              type="button"
+              role="switch"
+              aria-checked={scanOnLaunch}
+              onClick={() => {
+                haptic(6);
+                setScanOnLaunch(v => !v);
+              }}
+              className={cx(
+                'relative h-[31px] w-[51px] shrink-0 cursor-pointer rounded-full transition-colors',
+                scanOnLaunch ? 'bg-success' : 'bg-fill',
+              )}
+            >
+              <span
+                aria-hidden
+                className={cx(
+                  'absolute left-0 top-[2px] size-[27px] rounded-full bg-white shadow-[0_3px_8px_rgba(0,0,0,0.15)] transition-transform',
+                  scanOnLaunch ? 'translate-x-[22px]' : 'translate-x-[2px]',
+                )}
+              />
+            </button>
+          </div>
+        </List>
+        <p className="px-4 pt-1.5 text-footnote text-label-2">
+          オンにすると、アプリを開いてすぐに撮影して記録できます。下のバーのカメラボタンからはいつでも開けます。
+        </p>
+      </div>
+
+      <div>
         <GroupLabel>データ</GroupLabel>
         <List inset={58}>
           <Row
@@ -2377,7 +2467,22 @@ export default function App() {
           </motion.div>
         </main>
 
-        <TabBar tabs={TABS} active={activeTab} onChange={switchTab} />
+        <TabBar
+          tabs={TABS}
+          active={activeTab}
+          onChange={switchTab}
+          center={{ label: 'カメラで記録', icon: Camera, onClick: () => setScanOpen(true) }}
+        />
+
+        <ScanScreen
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          defaultMealType={draftMealType}
+          remainingKcal={goals.calories - totalKcal}
+          favorites={favorites}
+          onRecord={commitScanItems}
+          onEdit={editScanItem}
+        />
 
         {/* Settings: account, goals, backup */}
         <Sheet

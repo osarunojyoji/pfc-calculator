@@ -54,20 +54,52 @@ export function TabBar<T extends string>({
   tabs,
   active,
   onChange,
+  center,
+}: {
+  tabs: readonly TabItem<T>[];
+  active: T;
+  onChange: (t: T) => void;
+  /* An action button in the middle of the bar (not a tab). */
+  center?: { label: string; icon: React.ElementType; onClick: () => void };
+}) {
+  const half = Math.ceil(tabs.length / 2);
+  return (
+    <nav
+      aria-label="メインメニュー"
+      className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),14px)]"
+    >
+      <div className="material pointer-events-auto flex w-full max-w-[440px] items-center rounded-full p-1 shadow-float ring-[0.5px] ring-separator">
+        <TabGroup tabs={tabs.slice(0, center ? half : tabs.length)} active={active} onChange={onChange} />
+        {center && (
+          <button
+            type="button"
+            onClick={() => {
+              haptic(10);
+              center.onClick();
+            }}
+            aria-label={center.label}
+            className="pressable mx-1 flex size-[54px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-scan text-scan-ink shadow-[0_6px_16px_rgba(120,160,0,0.35)]"
+          >
+            <center.icon size={24} strokeWidth={2.2} aria-hidden />
+          </button>
+        )}
+        {center && <TabGroup tabs={tabs.slice(half)} active={active} onChange={onChange} />}
+      </div>
+    </nav>
+  );
+}
+
+function TabGroup<T extends string>({
+  tabs,
+  active,
+  onChange,
 }: {
   tabs: readonly TabItem<T>[];
   active: T;
   onChange: (t: T) => void;
 }) {
   return (
-    <nav
-      aria-label="メインメニュー"
-      className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),14px)]"
-    >
-      <div
-        role="tablist"
-        className="material pointer-events-auto flex w-full max-w-[420px] rounded-full p-1 shadow-float ring-[0.5px] ring-separator"
-      >
+    <div role="tablist" aria-label="画面" className="flex flex-1">
         {tabs.map(({ id, label, icon: Icon }) => {
           const isActive = id === active;
           return (
@@ -99,8 +131,7 @@ export function TabBar<T extends string>({
             </button>
           );
         })}
-      </div>
-    </nav>
+    </div>
   );
 }
 
@@ -160,7 +191,7 @@ export function Toast({
    Modal sheet — slides up, drag the grabber down to dismiss
    ────────────────────────────────────────────────────────────── */
 
-function useModalBehaviour(open: boolean, onClose: () => void, panelRef: React.RefObject<HTMLElement | null>) {
+export function useModalBehaviour(open: boolean, onClose: () => void, panelRef: React.RefObject<HTMLElement | null>) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {

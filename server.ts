@@ -357,6 +357,108 @@ async function startServer() {
     }
   });
 
+  // Camera-first scan: find each dish in the photo, with its position, so the
+  // client can draw a box around it. Added alongside the endpoints above.
+  app.post("/api/analyze-meal-scan", async (req, res) => {
+    try {
+      const { image, mimeType } = req.body;
+      if (!image) {
+        return res.status(400).json({ error: "Image data is required" });
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(400).json({
+          error: "Gemini APIキーが設定されていません。.env ファイルに GEMINI_API_KEY を指定してください。"
+        });
+      }
+
+      const ai = getGenAIClient();
+
+      let finalMimeType = mimeType || "image/jpeg";
+      if (!finalMimeType.startsWith("image/")) {
+        finalMimeType = "image/jpeg";
+      }
+
+      const textPart = {
+        text: `あなたは優秀な管理栄養士AIです。写真に写っている食べ物を、料理・食品ごとに1つずつ見つけてください。
+
+【解析ルール】
+1. 料理・食事の写真の場合：皿やお椀ごとではなく、見分けられる料理・食品ごとに1項目にしてください（例：ご飯、鮭の塩焼き、ほうれん草のおひたし）。
+   それぞれの分量を推測し、一般的な栄養成分の概算値を算出してください。
+2. 栄養成分表示（パッケージの裏など）の写真の場合：商品を1項目とし、記載された数値を正確に読み取ってください。
+3. 各項目の box_2d には、その食べ物が写っている範囲を [ymin, xmin, ymax, xmax] の形で、画像の幅と高さをそれぞれ 0〜1000 とした整数で入れてください。
+4. 食べ物が見つからない場合は items を空の配列にしてください。
+
+出力はプログラムでパースするため、指定されたJSONスキーマに従って出力してください。`,
+      };
+
+      const response = await ai.models.generateContent({
+        model: "gemini-3.6-flash",
+        contents: [
+          {
+            role: "user",
+            parts: [{ inlineData: { mimeType: finalMimeType, data: image } }, textPart],
+          },
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              type: { type: Type.STRING, description: "食事写真の場合は 'meal'、栄養成分表示の場合は 'label'" },
+              items: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    name: { type: Type.STRING, description: "料理名または商品名" },
+                    amount: { type: Type.STRING, description: "推測した分量（例：150g、1杯）" },
+                    calories: { type: Type.NUMBER, description: "カロリー (kcal)" },
+                    protein: { type: Type.NUMBER, description: "タンパク質 (g)" },
+                    fat: { type: Type.NUMBER, description: "脂質 (g)" },
+                    carbs: { type: Type.NUMBER, description: "炭水化物 (g)" },
+                    fiber: { type: Type.NUMBER, description: "食物繊維 (g)。推測できない場合は 0" },
+                    salt: { type: Type.NUMBER, description: "食塩相当量 (g)。推測できない場合は 0" },
+                    vitaminC: { type: Type.NUMBER, description: "ビタミンC (mg)。推測できない場合は 0" },
+                    calcium: { type: Type.NUMBER, description: "カルシウム (mg)。推測できない場合は 0" },
+                    iron: { type: Type.NUMBER, description: "鉄分 (mg)。推測できない場合は 0" },
+                    box_2d: {
+                      type: Type.ARRAY,
+                      items: { type: Type.INTEGER },
+                      description: "[ymin, xmin, ymax, xmax]（0〜1000）",
+                    },
+                  },
+                  required: ["name", "calories", "protein", "fat", "carbs"],
+                },
+              },
+            },
+            required: ["items"],
+          },
+        },
+      });
+
+      const textResponse = response.text;
+      if (!textResponse) {
+        throw new Error("No response from Gemini");
+      }
+
+      const data = JSON.parse(textResponse);
+      res.json({ type: data.type, items: Array.isArray(data.items) ? data.items : [] });
+    } catch (error: any) {
+      console.error("Error scanning meal:", error);
+      const errorMessage = error?.message || "";
+
+      if (errorMessage.includes("429") || errorMessage.includes("quota")) {
+        return res.status(429).json({
+          error: "APIの制限に達しました。しばらく待ってから再度お試しください。",
+        });
+      }
+
+      const detailedError = error instanceof Error ? error.message : String(error);
+      res.status(500).json({ error: `画像解析に失敗しました: ${detailedError}` });
+    }
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
