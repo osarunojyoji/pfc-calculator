@@ -1,16 +1,50 @@
-import React, { useState, useMemo, FormEvent, useEffect, ChangeEvent, DragEvent } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Trash2, Activity, PieChart, Flame, Beef, Droplets, Wheat, Sparkles, Loader2, Check, X, Edit2, Target, Settings, ArrowRight, Star, Download, Upload, Copy, ClipboardList, FileText, AlertCircle, Search, Clock, Calendar, Utensils, Sun, Moon, Coffee, Package, CheckCircle2 } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Line, ComposedChart } from 'recharts';
+import React, { useState, useMemo, FormEvent, useEffect, ChangeEvent, useRef } from 'react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import {
+  Plus, Trash2, Star, X, Download, Upload, Copy, ClipboardList, Search, Sunrise, Sun, Moon, Cookie,
+  Gauge, CirclePlus, Leaf, ChartColumn, Camera, WandSparkles, ChevronDown, ChevronLeft, Pencil, Cloud,
+  CloudCheck, Target, HardDriveDownload, UserRound, LogOut, Check, Utensils, ArrowRight,
+} from 'lucide-react';
+import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Line, ComposedChart, Bar } from 'recharts';
 import { FoodItem, DailyHistory } from './types';
 import { CountUp } from './components/CountUp';
 import { AppleFitnessRings } from './components/AppleFitnessRings';
+import {
+  Card, Section, GroupLabel, List, Row, IconTile, Dot, NumberRow, TextRow, Button, IconButton, Spinner,
+  Segmented, ProgressBar, StackedBar, Pill, EmptyState, cx, fmt, haptic, spring,
+} from './ui/primitives';
+import { TopBar, LargeTitle, TabBar, Toast, Sheet, BarButton, ActionSheet } from './ui/chrome';
+import { usePalette } from './ui/palette';
+
+type Tab = 'today' | 'add' | 'micro' | 'history';
+type MealType = '朝食' | '昼食' | '夕食' | '間食';
+type SettingsPage = 'root' | 'goals' | 'backup';
+
+const MEAL_TYPES: readonly MealType[] = ['朝食', '昼食', '夕食', '間食'];
+const MEAL_ICON: Record<MealType, React.ElementType> = { 朝食: Sunrise, 昼食: Sun, 夕食: Moon, 間食: Cookie };
+
+const TABS = [
+  { id: 'today', label: '今日', icon: Gauge },
+  { id: 'add', label: '記録', icon: CirclePlus },
+  { id: 'micro', label: '栄養素', icon: Leaf },
+  { id: 'history', label: '履歴', icon: ChartColumn },
+] as const;
+
+const TAB_TITLE: Record<Tab, string> = { today: '今日', add: '記録', micro: '栄養素', history: '履歴' };
+
+const MICRO_NUTRIENTS = [
+  { key: 'fiber', label: '食物繊維', short: '繊維', unit: 'g', fallback: 20, limit: false },
+  { key: 'salt', label: '食塩相当量', short: '食塩', unit: 'g', fallback: 7.0, limit: true },
+  { key: 'vitaminC', label: 'ビタミンC', short: 'ビタミンC', unit: 'mg', fallback: 100, limit: false },
+  { key: 'calcium', label: 'カルシウム', short: 'カルシウム', unit: 'mg', fallback: 650, limit: false },
+  { key: 'iron', label: '鉄分', short: '鉄', unit: 'mg', fallback: 10, limit: false },
+] as const;
 import { signInWithPopup, signInWithRedirect, GoogleAuthProvider, signOut, onAuthStateChanged, User } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs, writeBatch, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'today' | 'add' | 'history' | 'micro'>('today');
+  const [activeTab, setActiveTab] = useState<Tab>('today');
   
   const [goals, setGoals] = useState(() => {
     try {
@@ -26,8 +60,34 @@ export default function App() {
     }
   });
   
-  const [isEditingGoals, setIsEditingGoals] = useState(false);
   const [goalInputs, setGoalInputs] = useState(goals);
+
+  // Settings sheet (account, goals, backup) with its own small navigation stack
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('root');
+  const [settingsEntry, setSettingsEntry] = useState<SettingsPage>('root');
+  const [settingsDir, setSettingsDir] = useState(1);
+
+  const openSettings = (page: SettingsPage = 'root') => {
+    if (page === 'goals') setGoalInputs(goals);
+    setSettingsEntry(page);
+    setSettingsPage(page);
+    setSettingsDir(1);
+    setSettingsOpen(true);
+  };
+  const pushSettings = (page: SettingsPage) => {
+    if (page === 'goals') setGoalInputs(goals);
+    setSettingsDir(1);
+    setSettingsPage(page);
+  };
+  const popSettings = () => {
+    if (settingsEntry !== 'root') {
+      setSettingsOpen(false);
+      return;
+    }
+    setSettingsDir(-1);
+    setSettingsPage('root');
+  };
   
   const [history, setHistory] = useState<DailyHistory[]>(() => {
     try {
@@ -417,7 +477,13 @@ export default function App() {
   const handleSaveGoals = async (e: FormEvent) => {
     e.preventDefault();
     setGoals(goalInputs);
-    setIsEditingGoals(false);
+    setBackupMessage({ text: '目標を保存しました。', type: 'success' });
+    if (settingsEntry === 'goals') {
+      setSettingsOpen(false);
+    } else {
+      setSettingsDir(-1);
+      setSettingsPage('root');
+    }
     if (auth.currentUser) {
       try {
         await setDoc(doc(db, 'users', auth.currentUser.uid), {
@@ -441,7 +507,7 @@ export default function App() {
     if (backupMessage) {
       const timer = setTimeout(() => {
         setBackupMessage(null);
-      }, 5000);
+      }, backupMessage.text.length > 40 || backupMessage.type === 'error' ? 5000 : 3000);
       return () => clearTimeout(timer);
     }
   }, [backupMessage]);
@@ -669,7 +735,7 @@ export default function App() {
       
     } catch (err: any) {
       console.error(err);
-      alert(err.message || '自動計算に失敗しました。詳細な食品名を入力してください。');
+      setBackupMessage({ text: err.message || '自動計算に失敗しました。詳細な食品名を入力してください。', type: 'error' });
     } finally {
       setIsAnalyzing(false);
     }
@@ -710,7 +776,7 @@ export default function App() {
       
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'セットメニューの自動計算に失敗しました。詳細なメニューを入力してください。');
+      setBackupMessage({ text: err.message || 'セットメニューの自動計算に失敗しました。詳細なメニューを入力してください。', type: 'error' });
     } finally {
       setIsAnalyzing(false);
     }
@@ -913,6 +979,8 @@ export default function App() {
     localStorage.removeItem('pfc_draft_vitaminC');
     localStorage.removeItem('pfc_draft_calcium');
     localStorage.removeItem('pfc_draft_iron');
+    haptic(12);
+    setBackupMessage({ text: `「${newItem.name}」を${draftMealType}に記録しました`, type: 'success' });
 
     if (auth.currentUser) {
       try {
@@ -981,17 +1049,19 @@ export default function App() {
     }
   };
 
-  const handleDeleteHistory = async (date: string) => {
-    if (confirm('この記録を削除してもよろしいですか？')) {
-      setHistory(history.filter(h => h.date !== date));
-      setEditingHistoryDate(null);
+  // Asks first (via the action sheet), then deletes.
+  const [pendingDeleteDate, setPendingDeleteDate] = useState<string | null>(null);
 
-      if (auth.currentUser) {
-        try {
-          await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'history', date));
-        } catch (error) {
-          handleFirestoreError(error, OperationType.DELETE, `users/${auth.currentUser.uid}/history/${date}`);
-        }
+  const handleDeleteHistory = async (date: string) => {
+    setPendingDeleteDate(null);
+    setHistory(history.filter(h => h.date !== date));
+    setEditingHistoryDate(null);
+
+    if (auth.currentUser) {
+      try {
+        await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'history', date));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `users/${auth.currentUser.uid}/history/${date}`);
       }
     }
   };
@@ -1042,1778 +1112,1391 @@ export default function App() {
     }));
   }, [filteredHistory]);
 
-  return (
-    <div className="min-h-screen bg-[#F4F4F9] text-[#1C1C1E] p-4 sm:p-8 font-sans relative overflow-hidden selection:bg-indigo-100 selection:text-indigo-900">
-      {/* Floating Background Pastel Orbs for Liquid Glass Effect */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        <div className="absolute -top-24 -left-24 w-[480px] h-[480px] rounded-full bg-[#FFD6E0] blur-[90px] opacity-70 animate-orb-1" />
-        <div className="absolute top-1/3 -right-24 w-[520px] h-[520px] rounded-full bg-[#C6E2FF] blur-[100px] opacity-70 animate-orb-2" />
-        <div className="absolute -bottom-24 left-1/4 w-[500px] h-[500px] rounded-full bg-[#E8D7FF] blur-[90px] opacity-70 animate-orb-3" />
-      </div>
+  /* ════════════════════════════════════════════════════════════
+     Presentation layer
+     Everything below is UI only: it reads the state above and
+     calls the existing handlers. No data or API logic lives here.
+     ════════════════════════════════════════════════════════════ */
 
-      {/* Toast Message for Backup/Restore */}
-      <AnimatePresence>
-        {backupMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: -50, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-            className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg border text-sm font-medium max-w-md w-[90%] ${
-              backupMessage.type === 'success'
-                ? 'bg-emerald-50/90 backdrop-blur-md border-emerald-100 text-emerald-800'
-                : 'bg-red-50/90 backdrop-blur-md border-red-100 text-red-800'
-            }`}
-          >
-            {backupMessage.type === 'success' ? (
-              <Check className="text-emerald-500 shrink-0" size={18} />
-            ) : (
-              <AlertCircle className="text-red-500 shrink-0" size={18} />
-            )}
-            <span className="flex-1">{backupMessage.text}</span>
-            <button onClick={() => setBackupMessage(null)} className="text-slate-400 hover:text-slate-600 transition-colors">
-              <X size={16} />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+  const [showMicroInputs, setShowMicroInputs] = useState(false);
+  const [expandedDates, setExpandedDates] = useState<Set<string>>(() => new Set());
+  const [scrolled, setScrolled] = useState(false);
+  const palette = usePalette();
 
-      <div className="relative z-10 max-w-4xl mx-auto space-y-6">
-        
-        {/* Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-white/60 gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="bg-[#1C1C1E] p-2.5 rounded-2xl text-white shadow-md">
-              <Activity size={24} />
-            </div>
-            <div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-[#1C1C1E]">PFCバランストラッカー</h1>
-              <p className="text-xs text-[#8E8E93] font-semibold mt-0.5">Appleスタイルのグラフィック＆栄養管理</p>
-            </div>
-          </div>
-          <div className="glass-card px-5 py-3 sm:px-6 sm:py-3.5 rounded-2xl flex items-center gap-3.5 shadow-sm border border-white/80 shrink-0">
-            <div className="p-2.5 rounded-xl bg-white/80 text-[#1C1C1E] shadow-xs">
-              <Calendar size={22} className="text-[#1C1C1E]" />
-            </div>
-            <div className="text-left sm:text-right">
-              <div className="text-2xl sm:text-3xl font-black text-[#1C1C1E] tracking-tight font-mono leading-tight">
-                {new Date().toLocaleDateString('ja-JP', { month: 'short', day: 'numeric', weekday: 'short' })}
-              </div>
-              <div className="text-xs sm:text-sm font-bold text-[#8E8E93]">
-                {new Date().toLocaleDateString('ja-JP', { year: 'numeric' })}
-              </div>
-            </div>
-          </div>
-        </header>
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 48);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
-        {/* Cloud Sync Status Card */}
-        <div className="glass-card p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className={`p-3 rounded-2xl ${user ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-indigo-50 text-indigo-600 border border-indigo-100'}`}>
-              <Sparkles size={22} className={isSyncing ? "animate-pulse" : ""} />
-            </div>
-            <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#1C1C1E] flex items-center gap-2">
-                {user ? (
-                  <>
-                    <span>{user.displayName || 'ユーザー'} さんのアカウント</span>
-                    <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                      同期中
-                    </span>
-                  </>
-                ) : (
-                  <span>クラウド自動同期 (無料)</span>
-                )}
-              </h3>
-              <p className="text-xs text-[#8E8E93] mt-0.5 leading-relaxed">
-                {user 
-                  ? 'Googleアカウントと自動同期中。どのデバイスからでもリアルタイムでデータが開けます。' 
-                  : 'Googleログインするとデータがクラウドに保存され、全デバイスでシームレスに連携できます。'
-                }
-              </p>
-            </div>
-          </div>
-          <div className="w-full sm:w-auto shrink-0 flex items-center justify-end">
-            {isSyncing ? (
-              <button disabled className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-slate-50 text-slate-400 border border-slate-200">
-                <Loader2 size={16} className="animate-spin" />
-                同期中...
-              </button>
-            ) : user ? (
-              <div className="flex items-center gap-3 w-full sm:w-auto">
-                {user.photoURL && (
-                  <img src={user.photoURL} alt="Avatar" className="w-9 h-9 rounded-full border border-slate-200 hidden sm:block" referrerPolicy="no-referrer" />
-                )}
-                <button
-                  onClick={handleSignOut}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-white/60 hover:bg-white text-slate-700 font-semibold text-xs rounded-xl transition-all border border-white/80 active:scale-95"
-                >
-                  ログアウト
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={handleSignIn}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1C1C1E] hover:bg-black text-white font-semibold text-sm rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
-              >
-                Googleでクラウド同期する
-              </button>
-            )}
-          </div>
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+    setScrolled(false);
+  }, [activeTab]);
+
+  const switchTab = (tab: Tab) => {
+    if (tab === activeTab) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setActiveTab(tab);
+  };
+
+  // Same Atwater rule the form always used: P・C 4 kcal/g, F 9 kcal/g.
+  const recalcFrom = (p: string, f: string, c: string) => {
+    const pv = parseFloat(p) || 0;
+    const fv = parseFloat(f) || 0;
+    const cv = parseFloat(c) || 0;
+    if (pv > 0 || fv > 0 || cv > 0) {
+      setCalories(Math.round(pv * 4 + fv * 9 + cv * 4).toString());
+    }
+  };
+  const onProtein = (v: string) => { setProtein(v); recalcFrom(v, fat, carbs); };
+  const onFat = (v: string) => { setFat(v); recalcFrom(protein, v, carbs); };
+  const onCarbs = (v: string) => { setCarbs(v); recalcFrom(protein, fat, v); };
+  const forceRecalc = () => {
+    const p = parseFloat(protein) || 0;
+    const f = parseFloat(fat) || 0;
+    const c = parseFloat(carbs) || 0;
+    setCalories(Math.round(p * 4 + f * 9 + c * 4).toString());
+  };
+
+  const canSubmit = !!(protein || fat || carbs || name || calories);
+  const todayLabel = new Date().toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'long' });
+  const isFavorite = (item: FoodItem) =>
+    favorites.some(f => f.name === item.name && f.protein === item.protein && f.fat === item.fat && f.carbs === item.carbs);
+
+  const macroRows = [
+    { key: 'P', label: 'タンパク質', total: totalP, goal: goals.protein, ratio: pRatio, color: 'var(--p)' },
+    { key: 'F', label: '脂質', total: totalF, goal: goals.fat, ratio: fRatio, color: 'var(--f)' },
+    { key: 'C', label: '炭水化物', total: totalC, goal: goals.carbs, ratio: cRatio, color: 'var(--c)' },
+  ];
+  const kcalOver = totalKcal > goals.calories;
+
+  const microTotals: Record<(typeof MICRO_NUTRIENTS)[number]['key'], number> = {
+    fiber: totalFiber,
+    salt: totalSalt,
+    vitaminC: totalVitaminC,
+    calcium: totalCalcium,
+    iron: totalIron,
+  };
+
+  const historyAvgKcal = filteredHistory.length
+    ? filteredHistory.reduce((s, h) => s + h.calories, 0) / filteredHistory.length
+    : 0;
+
+  const longDate = (d: string, weekday: 'short' | 'long' = 'short') =>
+    new Date(d).toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday });
+
+  // Keep the last shown record so a closing sheet doesn't empty out mid-animation.
+  const editingRecord = history.find(h => h.date === editingHistoryDate) ?? null;
+  const lastEditRef = useRef<DailyHistory | null>(null);
+  if (editingRecord) lastEditRef.current = editingRecord;
+  const shownEdit = editingRecord ?? lastEditRef.current;
+
+  const lastDeleteRef = useRef<string | null>(null);
+  if (pendingDeleteDate) lastDeleteRef.current = pendingDeleteDate;
+
+  const toggleDate = (date: string) =>
+    setExpandedDates(prev => {
+      const next = new Set(prev);
+      if (next.has(date)) next.delete(date);
+      else next.add(date);
+      return next;
+    });
+
+  /* ── Shared pieces ─────────────────────────────────────────── */
+
+  const accountButton = (
+    <button
+      type="button"
+      onClick={() => {
+        haptic();
+        openSettings('root');
+      }}
+      aria-label={user ? `アカウントと設定（${user.displayName || 'ユーザー'}、${isSyncing ? '同期中' : '同期済み'}）` : '設定とクラウド同期'}
+      className="pressable relative mb-0.5 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full"
+    >
+      {user?.photoURL ? (
+        <img
+          src={user.photoURL}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="size-9 rounded-full object-cover ring-[0.5px] ring-separator"
+        />
+      ) : (
+        <span className="flex size-9 items-center justify-center rounded-full bg-fill text-label-2">
+          <UserRound size={20} />
+        </span>
+      )}
+      {isSyncing ? (
+        <span className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full bg-surface shadow-card">
+          <Spinner size={12} className="text-label-2" />
+        </span>
+      ) : (
+        user && <span aria-hidden className="absolute bottom-1 right-1 size-3 rounded-full bg-success ring-2 ring-bg" />
+      )}
+    </button>
+  );
+
+  const macroLine = (p: number, f: number, c: number) => (
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-footnote text-label-2 tabular">
+      <span className="inline-flex items-center gap-1"><Dot color="var(--p)" size={6} />P {p.toFixed(1)}g</span>
+      <span className="inline-flex items-center gap-1"><Dot color="var(--f)" size={6} />F {f.toFixed(1)}g</span>
+      <span className="inline-flex items-center gap-1"><Dot color="var(--c)" size={6} />C {c.toFixed(1)}g</span>
+    </span>
+  );
+
+  const mealOptions = MEAL_TYPES.map(t => ({ value: t, label: t }));
+
+  const macroFields = (
+    <>
+      <NumberRow label="タンパク質" dot="var(--p)" unit="g" value={protein} onChange={onProtein} />
+      <NumberRow label="脂質" dot="var(--f)" unit="g" value={fat} onChange={onFat} />
+      <NumberRow label="炭水化物" dot="var(--c)" unit="g" value={carbs} onChange={onCarbs} />
+    </>
+  );
+
+  /* ── 今日 ─────────────────────────────────────────────────── */
+
+  const renderToday = () => (
+    <>
+      <LargeTitle overline={todayLabel} title="今日" trailing={accountButton} />
+
+      <Card className="p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-headline font-semibold text-label">本日の達成度</h2>
+          <Button variant="tinted" size="sm" icon={<Target size={15} />} onClick={() => openSettings('goals')}>
+            目標
+          </Button>
         </div>
 
-        {/* Tabs */}
-        <div className="w-full overflow-x-auto no-scrollbar scroll-smooth flex justify-start -mx-4 px-4 sm:mx-0 sm:px-0">
-          <div className="flex space-x-1 glass-card p-1.5 w-fit shrink-0 whitespace-nowrap">
-            {(['today', 'add', 'micro', 'history'] as const).map((tab) => {
-              const label = tab === 'today' ? '今日' : tab === 'add' ? '記録する' : tab === 'micro' ? '詳細栄養素' : '履歴';
-              const isActive = activeTab === tab;
+        <div className="mt-4 flex flex-col items-center gap-6 sm:flex-row sm:gap-8">
+          <AppleFitnessRings
+            totalP={totalP}
+            goalP={goals.protein}
+            totalF={totalF}
+            goalF={goals.fat}
+            totalC={totalC}
+            goalC={goals.carbs}
+            totalKcal={totalKcal}
+            goalKcal={goals.calories}
+          />
+          <ul className="w-full space-y-4">
+            {macroRows.map(m => {
+              const over = m.goal > 0 && m.total > m.goal;
               return (
-                <button
-                  key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className="relative px-5 py-2.5 rounded-2xl text-sm font-bold transition-colors focus:outline-none cursor-pointer shrink-0"
-                  style={{ WebkitTapHighlightColor: 'transparent' }}
-                >
-                  {isActive && (
-                    <motion.span
-                      layoutId="activeTabIndicator"
-                      className="absolute inset-0 bg-white/95 rounded-2xl shadow-sm border border-white/60"
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                <li key={m.key}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="flex items-center gap-2 text-subhead font-semibold text-label">
+                      <Dot color={m.color} />
+                      {m.label}
+                    </span>
+                    <span className="text-subhead text-label-2 tabular">
+                      <span className={cx('num font-semibold', over ? 'text-danger' : 'text-label')}>
+                        <CountUp value={m.total} decimals={1} />
+                      </span>{' '}
+                      / {fmt(m.goal)} g
+                    </span>
+                  </div>
+                  <div className="mt-1.5">
+                    <ProgressBar
+                      value={m.total / (m.goal || 1)}
+                      color={over ? 'var(--danger)' : m.color}
+                      label={`${m.label}の目標達成率`}
                     />
+                  </div>
+                  <p className="mt-1 text-caption text-label-2 tabular">エネルギー比 {m.ratio.toFixed(0)}%</p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        <div className="mt-5 border-t-[0.5px] border-separator pt-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-subhead font-semibold text-label">総エネルギー</span>
+            <span className="text-subhead text-label-2 tabular">
+              <span className={cx('num text-title-3 font-bold', kcalOver ? 'text-danger' : 'text-label')}>
+                <CountUp value={Math.round(totalKcal)} />
+              </span>{' '}
+              / {fmt(goals.calories)} kcal
+            </span>
+          </div>
+          <div className="mt-2">
+            <ProgressBar
+              value={totalKcal / (goals.calories || 1)}
+              color={kcalOver ? 'var(--danger)' : 'var(--label)'}
+              height={8}
+              label="総エネルギーの目標達成率"
+            />
+          </div>
+          <p className={cx('mt-1.5 text-footnote tabular', kcalOver ? 'text-danger' : 'text-label-2')}>
+            {kcalOver
+              ? `目標を ${fmt(totalKcal - goals.calories)} kcal 超えています`
+              : `あと ${fmt(goals.calories - totalKcal)} kcal`}
+          </p>
+        </div>
+      </Card>
+
+      <Section
+        title="食事"
+        accessory={
+          recordedMealsCount === 4 ? (
+            <span className="flex items-center gap-1 font-semibold text-success">
+              <Check size={16} strokeWidth={2.6} />
+              1日分を記録済み
+            </span>
+          ) : (
+            <span className="tabular">{recordedMealsCount} / 4 区分を記録</span>
+          )
+        }
+      >
+        <div className="grid grid-cols-3 gap-2.5">
+          <StatTile
+            label="食事回数"
+            value={<CountUp value={recordedMealsCount} />}
+            unit="/ 4 回"
+            note={recordedMealsCount > 0 ? `${recordedMealsCount}区分を記録済み` : '未記録'}
+          />
+          <StatTile
+            label="食品数"
+            value={<CountUp value={totalFoodItemsCount} />}
+            unit="品目"
+            note={`平均 ${avgItemsPerMeal} 品目/食`}
+          />
+          <StatTile
+            label="1食の平均"
+            value={<CountUp value={avgCaloriesPerMeal} />}
+            unit="kcal"
+            note={`目安 ${fmt(Math.round(goals.calories / 3))} kcal`}
+          />
+        </div>
+
+        <List inset={58}>
+          {mealTypeStats.map(stat => {
+            const Icon = MEAL_ICON[stat.type];
+            return (
+              <div key={stat.type} className="ios-row flex gap-3 px-4 py-3">
+                <IconTile className={stat.hasItems ? 'bg-label! text-bg!' : undefined}>
+                  <Icon size={17} strokeWidth={2} />
+                </IconTile>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-h-[30px] items-center justify-between gap-2">
+                    <span className="text-body font-medium text-label">
+                      {stat.type}
+                      {stat.hasItems && <span className="ml-2 text-footnote font-normal text-label-2">{stat.count}品目</span>}
+                    </span>
+                    {stat.hasItems ? (
+                      <span className="tabular">
+                        <span className="num text-headline font-semibold text-label">{fmt(stat.calories)}</span>
+                        <span className="text-footnote text-label-2"> kcal</span>
+                      </span>
+                    ) : (
+                      <span className="text-subhead text-label-3">未記録</span>
+                    )}
+                  </div>
+                  {stat.hasItems && (
+                    <div className="mt-1.5 space-y-1.5">
+                      <StackedBar p={stat.pRatio} f={stat.fRatio} c={stat.cRatio} height={5} />
+                      <div className="grid grid-cols-3 text-caption text-label-2 tabular">
+                        <span>P {stat.protein.toFixed(1)}g · {stat.pRatio.toFixed(0)}%</span>
+                        <span className="text-center">F {stat.fat.toFixed(1)}g · {stat.fRatio.toFixed(0)}%</span>
+                        <span className="text-right">C {stat.carbs.toFixed(1)}g · {stat.cRatio.toFixed(0)}%</span>
+                      </div>
+                    </div>
                   )}
-                  <span className={`relative z-10 transition-colors duration-200 ${isActive ? 'text-[#1C1C1E]' : 'text-[#8E8E93] hover:text-[#1C1C1E]'}`}>
-                    {label}
-                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </List>
+      </Section>
+
+      <Section
+        title="クイック記録"
+        accessory={
+          <Button variant="plain" size="sm" onClick={() => switchTab('add')}>
+            写真・AIで記録
+            <ArrowRight size={15} />
+          </Button>
+        }
+      >
+        <form onSubmit={handleAddItem} className="space-y-3">
+          <List>
+            <TextRow label="食事名" value={name} onChange={setName} placeholder="食事名（例: サラダチキンと玄米ごはん）" />
+          </List>
+          <Segmented label="食事のタイミング" value={draftMealType} onChange={setDraftMealType} options={mealOptions} />
+          <List inset={36}>
+            {macroFields}
+            <NumberRow label="エネルギー" unit="kcal" value={calories} onChange={setCalories} placeholder="自動計算" />
+          </List>
+          <Button type="submit" size="lg" block icon={<Plus size={20} strokeWidth={2.4} />} disabled={!canSubmit}>
+            記録する
+          </Button>
+        </form>
+      </Section>
+    </>
+  );
+
+  /* ── 記録 ─────────────────────────────────────────────────── */
+
+  const renderAdd = () => (
+    <>
+      <LargeTitle overline={todayLabel} title="記録" trailing={accountButton} />
+
+      <label
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        aria-busy={isAnalyzingImage || undefined}
+        className={cx(
+          'pressable block rounded-card has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-tint',
+          isAnalyzingImage ? 'pointer-events-none' : 'cursor-pointer',
+        )}
+      >
+        <input
+          type="file"
+          accept="image/*"
+          disabled={isAnalyzingImage}
+          onChange={e => {
+            handleFileChange(e);
+            e.target.value = '';
+          }}
+          className="sr-only"
+        />
+        <Card
+          className={cx(
+            'flex items-center gap-4 p-4 transition-[box-shadow,background-color]',
+            isDragging && 'bg-tint/8 ring-2 ring-tint',
+          )}
+        >
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-[16px] bg-tint/12 text-tint">
+            {isAnalyzingImage ? <Spinner size={26} /> : <Camera size={26} strokeWidth={1.9} />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-headline font-semibold text-label">
+              {isAnalyzingImage ? '画像を解析しています…' : isDragging ? 'ドロップして解析' : '写真から自動入力'}
+            </span>
+            <span className="mt-0.5 block text-footnote text-label-2">
+              {isAnalyzingImage
+                ? '料理の推定や、栄養成分表示の読み取りを行っています'
+                : '料理の写真や栄養成分表示のラベルから、AIが栄養素を読み取ります'}
+            </span>
+          </span>
+        </Card>
+      </label>
+
+      <form onSubmit={handleAddItem} className="space-y-6">
+        <Segmented
+          label="入力方法"
+          value={inputType}
+          onChange={v => {
+            setInputType(v);
+            setDetectedItemsList([]);
+          }}
+          options={[
+            { value: 'single', label: '単品' },
+            { value: 'set', label: 'セットメニュー' },
+          ]}
+        />
+
+        <div>
+          <GroupLabel>{inputType === 'single' ? '食品名' : 'セットメニューの内容'}</GroupLabel>
+          <List inset={50}>
+            <TextRow
+              label={inputType === 'single' ? '食品名' : 'セットメニューの内容'}
+              multiline={inputType === 'set'}
+              value={name}
+              onChange={setName}
+              placeholder={inputType === 'single' ? '例: 鶏もも 皮あり 250g' : '例: ごはん、生卵、味噌汁、ブラックコーヒー'}
+            />
+            <Row
+              tint
+              icon={isAnalyzing ? <Spinner size={20} className="text-tint" /> : <WandSparkles size={20} className="text-tint" />}
+              title={
+                isAnalyzing
+                  ? 'AIが解析しています…'
+                  : inputType === 'single'
+                    ? 'AIで栄養素を自動入力'
+                    : 'AIでセットを解析して入力'
+              }
+              disabled={!name.trim() || isAnalyzing}
+              onClick={inputType === 'single' ? handleAutoFill : handleAutoFillRoutine}
+            />
+          </List>
+
+          <AnimatePresence initial={false}>
+            {inputType === 'set' && detectedItemsList.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={spring}
+                className="overflow-hidden"
+              >
+                <Card className="mt-3 p-4">
+                  <p className="text-footnote font-semibold text-label">検出されたアイテム（{detectedItemsList.length}件）</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {detectedItemsList.map((item, idx) => (
+                      <React.Fragment key={idx}>
+                        <Pill>{item}</Pill>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                  <p className="mt-2.5 text-caption text-label-2">
+                    栄養価のないサプリメントや水などは、PFCの計算から自動で除外しています。
+                  </p>
+                </Card>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div>
+          <GroupLabel>食事のタイミング</GroupLabel>
+          <Segmented label="食事のタイミング" value={draftMealType} onChange={setDraftMealType} options={mealOptions} />
+        </div>
+
+        <div>
+          <GroupLabel>栄養素</GroupLabel>
+          <List inset={36}>
+            {macroFields}
+            <NumberRow
+              label="エネルギー"
+              unit="kcal"
+              value={calories}
+              onChange={setCalories}
+              placeholder="自動計算"
+              accessory={
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic();
+                    forceRecalc();
+                  }}
+                  className="pressable shrink-0 cursor-pointer rounded-full bg-tint/12 px-2.5 py-1 text-caption font-semibold text-tint"
+                >
+                  再計算
                 </button>
+              }
+            />
+          </List>
+          <p className="px-4 pt-1.5 text-footnote text-label-2">
+            P・F・Cを入力すると、エネルギーは自動で計算されます（P・C 4 kcal/g、F 9 kcal/g）。
+          </p>
+        </div>
+
+        <List inset={58}>
+          <Row
+            icon={<IconTile><Leaf size={17} /></IconTile>}
+            title="詳細栄養素"
+            subtitle="食物繊維・食塩・ビタミンC・カルシウム・鉄分"
+            expanded={showMicroInputs}
+            trailing={
+              <ChevronDown
+                size={20}
+                className={cx('shrink-0 text-label-3 transition-transform duration-200', showMicroInputs && 'rotate-180')}
+                aria-hidden
+              />
+            }
+            onClick={() => setShowMicroInputs(v => !v)}
+          />
+          <AnimatePresence initial={false}>
+            {showMicroInputs && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={spring}
+                className="ios-row overflow-hidden"
+              >
+                <div className="ios-list">
+                  <NumberRow label="食物繊維" unit="g" value={fiber} onChange={setFiber} />
+                  <NumberRow label="食塩相当量" unit="g" value={salt} onChange={setSalt} />
+                  <NumberRow label="ビタミンC" unit="mg" value={vitaminC} onChange={setVitaminC} />
+                  <NumberRow label="カルシウム" unit="mg" value={calcium} onChange={setCalcium} />
+                  <NumberRow label="鉄分" unit="mg" value={iron} onChange={setIron} />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </List>
+
+        <Button type="submit" size="lg" block icon={<Plus size={20} strokeWidth={2.4} />} disabled={!canSubmit}>
+          リストに追加
+        </Button>
+      </form>
+
+      <Section
+        title="今日の記録"
+        accessory={
+          <span className="tabular">
+            <span className={cx('num font-semibold', kcalOver ? 'text-danger' : 'text-label')}>
+              <CountUp value={totalKcal} />
+            </span>{' '}
+            / {fmt(goals.calories)} kcal
+          </span>
+        }
+      >
+        <Card className="space-y-4 p-4">
+          <ProgressBar
+            value={totalKcal / (goals.calories || 1)}
+            color={kcalOver ? 'var(--danger)' : 'var(--label)'}
+            height={8}
+            label="総エネルギーの目標達成率"
+          />
+          <div className="grid grid-cols-3 gap-3">
+            {macroRows.map(m => {
+              const over = m.total > m.goal;
+              return (
+                <div key={m.key} className="min-w-0">
+                  <div className="flex items-center justify-between gap-1 text-caption">
+                    <span className="flex items-center gap-1.5 font-semibold text-label">
+                      <Dot color={m.color} size={6} />
+                      {m.key}
+                    </span>
+                    <span className={cx('truncate tabular', over ? 'text-danger' : 'text-label-2')}>
+                      {m.total.toFixed(1)}/{fmt(m.goal)}g
+                    </span>
+                  </div>
+                  <div className="mt-1.5">
+                    <ProgressBar
+                      value={m.total / (m.goal || 1)}
+                      color={over ? 'var(--danger)' : m.color}
+                      height={4}
+                      label={`${m.label}の目標達成率`}
+                    />
+                  </div>
+                </div>
               );
             })}
           </div>
-        </div>
+        </Card>
 
-        {activeTab === 'today' ? (
-          <div className="space-y-6 max-w-4xl mx-auto">
-            {/* Upper Section: Fitness Ring Card & Macros Summary */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-              
-              {/* Apple Fitness Ring Card (Left/Top) */}
-              <div className="md:col-span-5 glass-card p-6 flex flex-col items-center justify-center text-center relative overflow-hidden">
-                <div className="flex items-center justify-between w-full mb-2">
-                  <h2 className="text-sm font-extrabold text-[#1C1C1E] tracking-tight">本日の達成度</h2>
-                  <button
-                    onClick={() => setIsEditingGoals(!isEditingGoals)}
-                    className="p-1.5 bg-white/80 hover:bg-white text-[#1C1C1E] rounded-full transition-all cursor-pointer shadow-sm border border-white/80"
-                    title="目標を設定"
-                  >
-                    {isEditingGoals ? <X size={16} /> : <Target size={16} />}
-                  </button>
-                </div>
-
-                {/* Apple Fitness Triple Rings SVG */}
-                <div className="my-2">
-                  <AppleFitnessRings
-                    totalP={totalP}
-                    goalP={goals.protein}
-                    totalF={totalF}
-                    goalF={goals.fat}
-                    totalC={totalC}
-                    goalC={goals.carbs}
-                    totalKcal={totalKcal}
-                    goalKcal={goals.calories}
-                  />
-                </div>
-
-                {/* Ring Color Legend */}
-                <div className="grid grid-cols-3 gap-2 w-full mt-2 pt-3 border-t border-slate-200/40 text-center">
-                  <div>
-                    <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-[#FF2D55]">
-                      <span className="w-2 h-2 rounded-full bg-[#FF2D55]" />
-                      P (タンパク)
-                    </div>
-                    <div className="text-xs font-mono font-bold text-[#1C1C1E] mt-0.5">{totalP.toFixed(1)}g</div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-[#34C759]">
-                      <span className="w-2 h-2 rounded-full bg-[#34C759]" />
-                      F (脂質)
-                    </div>
-                    <div className="text-xs font-mono font-bold text-[#1C1C1E] mt-0.5">{totalF.toFixed(1)}g</div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-[#00C7BE]">
-                      <span className="w-2 h-2 rounded-full bg-[#00C7BE]" />
-                      C (炭水化物)
-                    </div>
-                    <div className="text-xs font-mono font-bold text-[#1C1C1E] mt-0.5">{totalC.toFixed(1)}g</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* PFC Macros Detail Card (Right) */}
-              <div className="md:col-span-7 glass-card p-6 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-sm font-extrabold text-[#1C1C1E] tracking-tight">PFC バランス詳細</h2>
-                    <span className="text-xs text-[#8E8E93] font-semibold">目標比率</span>
-                  </div>
-
-                  {/* Goal Edit Form Modal or Inline View */}
-                  {isEditingGoals ? (
-                    <form onSubmit={handleSaveGoals} className="space-y-3">
-                      <h3 className="text-xs font-bold text-[#1C1C1E] mb-2">1日の目標栄養素を設定</h3>
-                      <div>
-                        <label className="text-[11px] font-bold text-[#8E8E93] block mb-1">目標カロリー (kcal)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={goalInputs.calories}
-                          onChange={e => setGoalInputs({...goalInputs, calories: Number(e.target.value)})}
-                          className="w-full glass-input px-3 py-1.5 text-sm font-mono font-bold text-[#1C1C1E]"
-                        />
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label className="text-[11px] font-bold text-[#FF2D55] block mb-1">目標P (g)</label>
-                          <input
-                            type="number"
-                            step="any"
-                            value={goalInputs.protein}
-                            onChange={e => setGoalInputs({...goalInputs, protein: Number(e.target.value)})}
-                            className="w-full glass-input px-2 py-1 text-xs font-mono font-bold text-[#1C1C1E]"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[11px] font-bold text-[#34C759] block mb-1">目標F (g)</label>
-                          <input
-                            type="number"
-                            step="any"
-                            value={goalInputs.fat}
-                            onChange={e => setGoalInputs({...goalInputs, fat: Number(e.target.value)})}
-                            className="w-full glass-input px-2 py-1 text-xs font-mono font-bold text-[#1C1C1E]"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[11px] font-bold text-[#00C7BE] block mb-1">目標C (g)</label>
-                          <input
-                            type="number"
-                            step="any"
-                            value={goalInputs.carbs}
-                            onChange={e => setGoalInputs({...goalInputs, carbs: Number(e.target.value)})}
-                            className="w-full glass-input px-2 py-1 text-xs font-mono font-bold text-[#1C1C1E]"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex gap-2 pt-2">
-                        <button
-                          type="submit"
-                          className="flex-1 bg-[#1C1C1E] text-white font-bold py-2 px-3 rounded-xl text-xs active:scale-95 transition-all cursor-pointer shadow-sm"
-                        >
-                          目標を保存
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingGoals(false)}
-                          className="px-3 bg-slate-200/60 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition-all cursor-pointer"
-                        >
-                          キャンセル
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="space-y-4">
-                      {/* Protein Bar */}
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#FF2D55]" />
-                            <span className="text-xs font-bold text-[#1C1C1E]">タンパク質 (P)</span>
-                          </div>
-                          <span className="text-xs font-mono font-bold text-[#1C1C1E]">
-                            <CountUp value={totalP} decimals={1} /> / {goals.protein}g ({pRatio.toFixed(0)}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-3 bg-slate-200/50 rounded-full overflow-hidden border border-slate-200/30 shadow-inner">
-                          <motion.div
-                            className="h-full rounded-full bg-gradient-to-r from-[#FF3B30] to-[#FF2D55]"
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min((totalP / (goals.protein || 1)) * 100, 100)}%` }}
-                            transition={{ duration: 0.8, ease: "easeOut" }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Fat Bar */}
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#34C759]" />
-                            <span className="text-xs font-bold text-[#1C1C1E]">脂質 (F)</span>
-                          </div>
-                          <span className="text-xs font-mono font-bold text-[#1C1C1E]">
-                            <CountUp value={totalF} decimals={1} /> / {goals.fat}g ({fRatio.toFixed(0)}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-3 bg-slate-200/50 rounded-full overflow-hidden border border-slate-200/30 shadow-inner">
-                          <motion.div
-                            className="h-full rounded-full bg-gradient-to-r from-[#30D158] to-[#34C759]"
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min((totalF / (goals.fat || 1)) * 100, 100)}%` }}
-                            transition={{ duration: 0.8, ease: "easeOut", delay: 0.1 }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Carbs Bar */}
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#00C7BE]" />
-                            <span className="text-xs font-bold text-[#1C1C1E]">炭水化物 (C)</span>
-                          </div>
-                          <span className="text-xs font-mono font-bold text-[#1C1C1E]">
-                            <CountUp value={totalC} decimals={1} /> / {goals.carbs}g ({cRatio.toFixed(0)}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-3 bg-slate-200/50 rounded-full overflow-hidden border border-slate-200/30 shadow-inner">
-                          <motion.div
-                            className="h-full rounded-full bg-gradient-to-r from-[#64D2FF] to-[#00C7BE]"
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min((totalC / (goals.carbs || 1)) * 100, 100)}%` }}
-                            transition={{ duration: 0.8, ease: "easeOut", delay: 0.2 }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Calorie Progress */}
-                      <div className="pt-2 border-t border-slate-200/40">
-                        <div className="flex justify-between items-baseline mb-1">
-                          <span className="text-xs font-bold text-[#8E8E93]">総エネルギー</span>
-                          <span className="text-sm font-black font-mono text-[#1C1C1E]">
-                            {Math.round(totalKcal)} <span className="text-xs font-normal text-[#8E8E93]">/ {goals.calories} kcal</span>
-                          </span>
-                        </div>
-                        <div className="w-full h-2.5 bg-slate-200/50 rounded-full overflow-hidden border border-slate-200/30 shadow-inner">
-                          <motion.div
-                            className="h-full rounded-full bg-[#1C1C1E]"
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min((totalKcal / (goals.calories || 1)) * 100, 100)}%` }}
-                            transition={{ duration: 0.8, ease: "easeOut" }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Today's Meal & Food Activity Widget Card */}
-            <div className="glass-card p-6 border border-white/80 shadow-sm rounded-3xl relative overflow-hidden">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 border-b border-slate-200/40 pb-4">
-                <div className="flex items-center space-x-3">
-                  <div className="bg-[#1C1C1E] p-2.5 rounded-2xl text-white shadow-md">
-                    <Utensils size={20} />
-                  </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-extrabold text-[#1C1C1E] tracking-tight">本日の食事アクティビティ</h2>
-                    <p className="text-xs text-[#8E8E93] font-semibold mt-0.5">記録された食事回数と合計食品数</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <span className="text-xs font-bold text-indigo-600 bg-indigo-50/80 border border-indigo-100/80 px-3 py-1 rounded-full">
-                    {recordedMealsCount === 4 ? '🎉 1日分の食事を完了' : `全4区分中 ${recordedMealsCount}区分記録`}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
-                {/* Card 1: 食事回数 */}
-                <div className="bg-white/60 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-bold text-[#8E8E93] mb-1">
-                      <span>本日の食事回数</span>
-                      <Utensils size={14} className="text-indigo-500" />
-                    </div>
-                    <div className="flex items-baseline space-x-1.5 mt-1">
-                      <span className="text-2xl sm:text-3xl font-black font-mono text-[#1C1C1E] tracking-tight">
-                        <CountUp value={recordedMealsCount} />
-                      </span>
-                      <span className="text-xs font-bold text-[#8E8E93]">/ 4 回</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-full ${recordedMealsCount > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-                    {recordedMealsCount > 0 ? `${recordedMealsCount}区分の食事を記録済み` : '未記録'}
-                  </div>
-                </div>
-
-                {/* Card 2: 合計食品数 */}
-                <div className="bg-white/60 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-bold text-[#8E8E93] mb-1">
-                      <span>合計食品数</span>
-                      <Package size={14} className="text-purple-500" />
-                    </div>
-                    <div className="flex items-baseline space-x-1.5 mt-1">
-                      <span className="text-2xl sm:text-3xl font-black font-mono text-[#1C1C1E] tracking-tight">
-                        <CountUp value={totalFoodItemsCount} />
-                      </span>
-                      <span className="text-xs font-bold text-[#8E8E93]">品目</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 text-[11px] font-semibold text-slate-500">
-                    平均 {avgItemsPerMeal} 品目 / 1食事
-                  </div>
-                </div>
-
-                {/* Card 3: 1食事平均エネルギー */}
-                <div className="bg-white/60 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-bold text-[#8E8E93] mb-1">
-                      <span>1食事平均エネルギー</span>
-                      <Flame size={14} className="text-amber-500" />
-                    </div>
-                    <div className="flex items-baseline space-x-1.5 mt-1">
-                      <span className="text-2xl sm:text-3xl font-black font-mono text-[#1C1C1E] tracking-tight">
-                        <CountUp value={avgCaloriesPerMeal} />
-                      </span>
-                      <span className="text-xs font-bold text-[#8E8E93]">kcal</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 text-[11px] font-semibold text-slate-500">
-                    目標目安: 約 {Math.round(goals.calories / 3)} kcal / 食
-                  </div>
-                </div>
-              </div>
-
-              {/* Meal Category Status Pills */}
-              <div>
-                <h3 className="text-xs font-bold text-[#8E8E93] mb-2.5">食事区分ごとの記録状況</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {mealTypeStats.map((stat) => {
-                    const icon =
-                      stat.type === '朝食' ? <Sun size={14} className="text-orange-500" /> :
-                      stat.type === '昼食' ? <Sun size={14} className="text-amber-500" /> :
-                      stat.type === '夕食' ? <Moon size={14} className="text-indigo-500" /> :
-                      <Coffee size={14} className="text-emerald-500" />;
-
-                    return (
-                      <div
-                        key={stat.type}
-                        className={`p-2.5 rounded-xl border transition-all flex items-center justify-between ${
-                          stat.hasItems
-                            ? 'bg-white/80 border-slate-200/80 shadow-2xs'
-                            : 'bg-slate-100/40 border-dashed border-slate-200 text-slate-400'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <div className={`p-1.5 rounded-lg ${stat.hasItems ? 'bg-slate-100' : 'bg-slate-200/40'}`}>
-                            {icon}
-                          </div>
-                          <div>
-                            <div className="text-xs font-bold text-[#1C1C1E]">{stat.type}</div>
-                            <div className="text-[10px] text-[#8E8E93] font-mono">
-                              {stat.hasItems ? `${stat.count}品目` : '未記録'}
-                            </div>
-                          </div>
-                        </div>
-                        {stat.hasItems ? (
-                          <div className="text-right">
-                            <CheckCircle2 size={16} className="text-emerald-500" />
-                            <span className="text-[10px] font-mono font-bold text-slate-600 block mt-0.5">
-                              {Math.round(stat.calories)}kcal
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-slate-300 font-bold">ー</span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Meal Input Card */}
-            <div className="glass-card p-6">
-              <h2 className="text-sm font-extrabold text-[#1C1C1E] mb-4 flex items-center justify-between">
-                <span>食事の記録を追加</span>
-                <span className="text-xs font-normal text-[#8E8E93]">カロリー自動計算</span>
-              </h2>
-              <form onSubmit={handleAddItem} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-[#8E8E93] mb-1">食事名</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="例: サラダチキン & 玄米ごはん"
-                    className="w-full glass-input px-4 py-2.5 text-sm text-[#1C1C1E] placeholder-slate-400 focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-[#FF2D55] mb-1">P タンパク質 (g)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={protein}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setProtein(val);
-                        const p = parseFloat(val) || 0;
-                        const f = parseFloat(fat) || 0;
-                        const c = parseFloat(carbs) || 0;
-                        if (p > 0 || f > 0 || c > 0) {
-                          setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                        }
-                      }}
-                      placeholder="0.0"
-                      className="w-full glass-input px-3 py-2 text-sm font-mono text-[#1C1C1E] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-[#34C759] mb-1">F 脂質 (g)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={fat}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFat(val);
-                        const p = parseFloat(protein) || 0;
-                        const f = parseFloat(val) || 0;
-                        const c = parseFloat(carbs) || 0;
-                        if (p > 0 || f > 0 || c > 0) {
-                          setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                        }
-                      }}
-                      placeholder="0.0"
-                      className="w-full glass-input px-3 py-2 text-sm font-mono text-[#1C1C1E] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-[#00C7BE] mb-1">C 炭水化物 (g)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={carbs}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCarbs(val);
-                        const p = parseFloat(protein) || 0;
-                        const f = parseFloat(fat) || 0;
-                        const c = parseFloat(val) || 0;
-                        if (p > 0 || f > 0 || c > 0) {
-                          setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                        }
-                      }}
-                      placeholder="0.0"
-                      className="w-full glass-input px-3 py-2 text-sm font-mono text-[#1C1C1E] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-[#1C1C1E] mb-1">カロリー (kcal)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={calories}
-                      onChange={(e) => setCalories(e.target.value)}
-                      placeholder="自動計算"
-                      className="w-full glass-input px-3 py-2 text-sm font-mono text-[#1C1C1E] focus:outline-none bg-white/70"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="shimmer-btn w-full bg-[#1C1C1E] hover:bg-black text-white font-bold py-3.5 px-6 rounded-2xl shadow-md transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 text-sm tracking-tight"
-                >
-                  <Plus size={18} />
-                  記録する
-                </button>
-              </form>
-            </div>
-
-            {/* Meal Type Breakdown Card */}
-            <div className="glass-card p-6">
-              <h2 className="text-sm sm:text-base font-extrabold flex items-center mb-4 text-[#1C1C1E]">
-                <Clock size={18} className="mr-2 text-indigo-500" />
-                食事ごとの合計カロリーとPFC
-              </h2>
-              
-              <div className="space-y-3">
-                {mealTypeStats.map((stat) => {
-                  const badgeClass = 
-                    stat.type === '朝食' ? 'bg-orange-50 text-orange-600 border-orange-100/60' :
-                    stat.type === '昼食' ? 'bg-amber-50 text-amber-600 border-amber-100/60' :
-                    stat.type === '夕食' ? 'bg-indigo-50 text-indigo-600 border-indigo-100/60' :
-                    'bg-emerald-50 text-emerald-600 border-emerald-100/60';
-                  
-                  return (
-                    <div key={stat.type} className="p-3.5 rounded-2xl bg-white/40 backdrop-blur-md border border-white/40 transition-all hover:bg-white/70">
-                      {/* Header of meal block */}
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${badgeClass}`}>
-                            {stat.type}
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-mono">({stat.count}件)</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-sm font-bold text-[#1C1C1E] font-mono">
-                            {stat.calories.toFixed(0)}
-                          </span>
-                          <span className="text-[10px] text-slate-400 ml-0.5">kcal</span>
-                        </div>
-                      </div>
-
-                      {/* Stacked Progress Bar */}
-                      {stat.hasItems ? (
-                        <div className="space-y-2">
-                          {/* Stacked PFC bar */}
-                          <div className="h-2 w-full bg-slate-200/60 rounded-full overflow-hidden flex border border-white/10">
-                            <motion.div 
-                              className="bg-[#FF2D55] h-full" 
-                              initial={{ width: 0 }}
-                              animate={{ width: `${stat.pRatio}%` }}
-                              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                            />
-                            <motion.div 
-                              className="bg-[#34C759] h-full" 
-                              initial={{ width: 0 }}
-                              animate={{ width: `${stat.fRatio}%` }}
-                              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                            />
-                            <motion.div 
-                              className="bg-[#00C7BE] h-full" 
-                              initial={{ width: 0 }}
-                              animate={{ width: `${stat.cRatio}%` }}
-                              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                            />
-                          </div>
-
-                          {/* Grams & Percentages Details */}
-                          <div className="grid grid-cols-3 gap-1.5 text-center">
-                            <div className="bg-white/60 rounded-xl py-1 px-1.5 border border-white/40">
-                              <div className="text-[9px] font-bold text-slate-400">P</div>
-                              <div className="text-[11px] font-bold text-[#1C1C1E] font-mono leading-none my-0.5">{stat.protein.toFixed(1)}g</div>
-                              <div className="text-[9px] font-mono text-[#FF2D55] font-semibold leading-none">{stat.pRatio.toFixed(0)}%</div>
-                            </div>
-                            <div className="bg-white/60 rounded-xl py-1 px-1.5 border border-white/40">
-                              <div className="text-[9px] font-bold text-slate-400">F</div>
-                              <div className="text-[11px] font-bold text-[#1C1C1E] font-mono leading-none my-0.5">{stat.fat.toFixed(1)}g</div>
-                              <div className="text-[9px] font-mono text-[#34C759] font-semibold leading-none">{stat.fRatio.toFixed(0)}%</div>
-                            </div>
-                            <div className="bg-white/60 rounded-xl py-1 px-1.5 border border-white/40">
-                              <div className="text-[9px] font-bold text-slate-400">C</div>
-                              <div className="text-[11px] font-bold text-[#1C1C1E] font-mono leading-none my-0.5">{stat.carbs.toFixed(1)}g</div>
-                              <div className="text-[9px] font-mono text-[#00C7BE] font-semibold leading-none">{stat.cRatio.toFixed(0)}%</div>
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="text-center py-1 text-[11px] text-slate-400 italic">
-                          記録なし
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : activeTab === 'add' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 max-w-5xl mx-auto">
-            <div className="lg:col-span-2 space-y-6">
-              {/* Image Upload Analyzer Area */}
-              <div 
-                className={`rounded-3xl p-6 backdrop-blur-xl border-2 border-dashed transition-all shadow-[0_8px_30px_rgb(0,0,0,0.04)] ${
-                  isDragging 
-                    ? 'border-indigo-500 bg-indigo-50/20 shadow-md' 
-                    : 'bg-white/50 border-white/80 hover:border-indigo-400 hover:bg-white/60'
-                }`}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-              >
-                <div className="flex flex-col items-center justify-center text-center">
-                  <div className={`p-4 rounded-full mb-3 transition-colors ${isDragging ? 'bg-indigo-100/50 text-indigo-600' : 'bg-indigo-50 text-indigo-500'}`}>
-                    {isAnalyzingImage ? (
-                      <Loader2 size={28} className="animate-spin text-indigo-500" />
-                    ) : (
-                      <Upload size={28} />
-                    )}
-                  </div>
-                  
-                  {isAnalyzingImage ? (
-                    <div className="space-y-1.5">
-                      <p className="text-sm font-bold text-slate-700 animate-pulse">管理栄養士AIが画像を解析中...</p>
-                      <p className="text-xs text-slate-400">料理・食事の推測、または成分表示の文字読み取りを行っています</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5">
-                        <label className="text-sm font-extrabold text-indigo-600 hover:text-indigo-700 cursor-pointer transition-colors underline decoration-2 underline-offset-4">
-                          食事やパッケージの画像をアップロード
-                          <input 
-                            type="file" 
-                            accept="image/*" 
-                            onChange={handleFileChange} 
-                            className="hidden" 
-                          />
-                        </label>
-                        <span className="text-sm font-medium text-slate-500 hidden sm:inline">またはここにドラッグ＆ドロップ</span>
-                      </div>
-                      <p className="text-xs text-slate-400 leading-normal max-w-md mx-auto">
-                        <strong>食事の写真</strong>（量・料理名を推測）または<strong>栄養成分表示のラベル写真</strong>（PFCとカロリー・微量栄養素を正確に抽出）から、栄養士AIが自動でデータを入力します。
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Input Form */}
-              <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-4 sm:p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50">
-                <h2 className="text-base font-bold flex items-center mb-3 text-slate-800">
-                  <Plus size={18} className="mr-2 text-indigo-500" />
-                  食品を追加
-                </h2>
-
-                {/* 入力モード選択 */}
-                <div className="flex bg-white/30 backdrop-blur-md p-1 rounded-2xl mb-4 border border-white/40 shadow-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputType('single');
-                      setDetectedItemsList([]);
-                    }}
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                      inputType === 'single'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-700 hover:bg-white/20'
-                    }`}
-                  >
-                    単一の食品
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputType('set');
-                      setDetectedItemsList([]);
-                    }}
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                      inputType === 'set'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-700 hover:bg-white/20'
-                    }`}
-                  >
-                    セットメニュー自動解析 (一括)
-                  </button>
-                </div>
-
-                <form onSubmit={handleAddItem} className="space-y-3.5">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-500">
-                        {inputType === 'single' ? '食品名' : 'セットメニューの内容'}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={inputType === 'single' ? handleAutoFill : handleAutoFillRoutine}
-                        disabled={!name.trim() || isAnalyzing}
-                        className="text-xs flex items-center text-indigo-600 hover:text-indigo-700 disabled:text-slate-400 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
-                      >
-                        {isAnalyzing ? (
-                          <Loader2 size={12} className="mr-1 animate-spin" />
-                        ) : (
-                          <Sparkles size={12} className="mr-1" />
-                        )}
-                        {inputType === 'single' ? 'AIでPFCを自動入力' : 'AIでセットを解析して入力'}
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={inputType === 'single' ? '例: 鶏もも 皮あり 250g' : '例: 朝食：ごはん、生卵、味噌汁、水、ブラックコーヒー'}
-                      className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all"
-                    />
-
-                    {/* セットメニューの検出アイテム表示 */}
-                    {inputType === 'set' && detectedItemsList.length > 0 && (
-                      <div className="mt-2.5 p-3 rounded-2xl bg-indigo-50/50 backdrop-blur-md border border-indigo-100/60 shadow-sm animate-fade-in">
-                        <div className="text-[11px] font-bold text-indigo-800 mb-1 flex items-center gap-1.5">
-                          <Sparkles size={12} />
-                          検出されたアイテム ({detectedItemsList.length}件):
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {detectedItemsList.map((item, idx) => (
-                            <span key={idx} className="bg-white/80 px-2 py-0.5 rounded-lg text-[10px] text-slate-600 border border-indigo-100/40 font-semibold shadow-sm">
-                              {item}
-                            </span>
-                          ))}
-                        </div>
-                        <p className="text-[10px] text-indigo-500 mt-2 leading-relaxed">
-                          ※ 栄養価のないサプリメント・水などは、ルールに従ってPFC計算から自動で除外されています。
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-500 mb-1.5">食事のタイミング</label>
-                    <div className="grid grid-cols-4 gap-1.5 bg-white/30 backdrop-blur-md p-1 rounded-2xl border border-white/40 shadow-sm">
-                      {(['朝食', '昼食', '夕食', '間食'] as const).map((type) => (
-                        <button
-                          key={type}
-                          type="button"
-                          onClick={() => setDraftMealType(type)}
-                          className={`py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                            draftMealType === type
-                              ? 'bg-white text-indigo-600 shadow-sm'
-                              : 'text-slate-500 hover:text-slate-700 hover:bg-white/20'
-                          }`}
-                        >
-                          {type}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-3 mb-3">
-                    <div>
-                      <label className="block text-xs font-bold text-[#FF2D55] mb-1">タンパク質 (g)</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={protein}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setProtein(val);
-                          const p = parseFloat(val) || 0;
-                          const f = parseFloat(fat) || 0;
-                          const c = parseFloat(carbs) || 0;
-                          if (p > 0 || f > 0 || c > 0) {
-                            setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                          }
-                        }}
-                        placeholder="0.0"
-                        className="w-full glass-input px-3 py-2 text-sm text-[#1C1C1E] focus:outline-none font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#34C759] mb-1">脂質 (g)</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={fat}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFat(val);
-                          const p = parseFloat(protein) || 0;
-                          const f = parseFloat(val) || 0;
-                          const c = parseFloat(carbs) || 0;
-                          if (p > 0 || f > 0 || c > 0) {
-                            setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                          }
-                        }}
-                        placeholder="0.0"
-                        className="w-full glass-input px-3 py-2 text-sm text-[#1C1C1E] focus:outline-none font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#00C7BE] mb-1">炭水化物 (g)</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={carbs}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setCarbs(val);
-                          const p = parseFloat(protein) || 0;
-                          const f = parseFloat(fat) || 0;
-                          const c = parseFloat(val) || 0;
-                          if (p > 0 || f > 0 || c > 0) {
-                            setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                          }
-                        }}
-                        placeholder="0.0"
-                        className="w-full glass-input px-3 py-2 text-sm text-[#1C1C1E] focus:outline-none font-mono"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-xs font-bold text-[#1C1C1E]">カロリー (kcal)</label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const p = parseFloat(protein) || 0;
-                            const f = parseFloat(fat) || 0;
-                            const c = parseFloat(carbs) || 0;
-                            setCalories(Math.round((p * 4) + (f * 9) + (c * 4)).toString());
-                          }}
-                          className="text-[10px] text-indigo-600 hover:underline font-bold cursor-pointer"
-                        >
-                          自動計算
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={calories}
-                        onChange={(e) => setCalories(e.target.value)}
-                        placeholder="自動計算"
-                        className="w-full glass-input px-3 py-2 text-sm text-[#1C1C1E] focus:outline-none font-mono bg-white/70"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="border-t border-white/50 pt-3 mt-1.5">
-                    <details className="group">
-                      <summary className="flex items-center justify-between cursor-pointer text-xs font-bold text-indigo-600 hover:text-indigo-700 select-none list-none">
-                        <span className="flex items-center gap-1.5">
-                          <Sparkles size={14} />
-                          微量栄養素を詳細に入力 (ビタミン・ミネラル等)
-                        </span>
-                        <span className="transition-transform group-open:rotate-180 duration-200">
-                          ▼
-                        </span>
-                      </summary>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-1.5">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 mb-1">食物繊維 (g)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={fiber}
-                          onChange={(e) => setFiber(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all font-mono text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 mb-1">食塩相当量 (g)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={salt}
-                          onChange={(e) => setSalt(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all font-mono text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 mb-1">ビタミンC (mg)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={vitaminC}
-                          onChange={(e) => setVitaminC(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all font-mono text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 mb-1">カルシウム (mg)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={calcium}
-                          onChange={(e) => setCalcium(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all font-mono text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 mb-1">鉄分 (mg)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={iron}
-                          onChange={(e) => setIron(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full bg-white/40 border border-white/60 rounded-xl px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:bg-white/80 transition-all font-mono text-sm"
-                        />
-                      </div>
-                    </div>
-                  </details>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!protein && !fat && !carbs && !name && !calories}
-                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold rounded-2xl px-4 py-2.5 text-sm transition-all flex items-center justify-center mt-1.5 cursor-pointer active:scale-95"
-                >
-                  <Plus size={16} className="mr-1.5" />
-                  リストに追加
-                </button>
-              </form>
-            </div>
-
-            {/* Item List */}
-            <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-4 sm:p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50 min-h-[240px]">
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="text-base font-bold flex items-center text-slate-800">
-                  <Activity size={18} className="mr-2 text-indigo-500" />
-                  今日の記録
-                </h2>
-                <div className="flex items-baseline space-x-1">
-                  <span className="text-base font-extrabold text-indigo-600 font-mono">
-                    <CountUp value={totalKcal} decimals={0} />
-                  </span>
-                  <span className="text-xs text-slate-400 font-semibold">/ {goals.calories} kcal</span>
-                </div>
-              </div>
-
-              {/* 一体化した進捗バー */}
-              <div className="w-full bg-slate-200/40 rounded-full h-1.5 mb-3 overflow-hidden border border-slate-100/50">
-                <motion.div 
-                  className={`h-full rounded-full ${totalKcal > goals.calories ? 'bg-red-500' : 'bg-indigo-500'}`}
-                  initial={{ width: 0 }}
-                  animate={{ width: `${Math.min((totalKcal / goals.calories) * 100, 100)}%` }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                />
-              </div>
-
-              {/* 一体化したPFC簡易進捗バー */}
-              <div className="grid grid-cols-3 gap-2.5 mb-4 text-[10px] bg-white/30 backdrop-blur-md rounded-2xl p-2.5 border border-white/40 shadow-sm">
-                <div>
-                  <div className="flex justify-between items-baseline mb-1">
-                    <span className="font-bold text-slate-500">P</span>
-                    <span className="font-mono text-slate-700 font-semibold">{totalP.toFixed(1)} / {goals.protein}g</span>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div 
-                      className={`h-full ${totalP > goals.protein ? 'bg-red-400' : 'bg-blue-500'}`}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalP / (goals.protein || 1)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between items-baseline mb-1">
-                    <span className="font-bold text-slate-500">F</span>
-                    <span className="font-mono text-slate-700 font-semibold">{totalF.toFixed(1)} / {goals.fat}g</span>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div 
-                      className={`h-full ${totalF > goals.fat ? 'bg-red-400' : 'bg-amber-500'}`}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalF / (goals.fat || 1)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between items-baseline mb-1">
-                    <span className="font-bold text-slate-500">C</span>
-                    <span className="font-mono text-slate-700 font-semibold">{totalC.toFixed(1)} / {goals.carbs}g</span>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div 
-                      className={`h-full ${totalC > goals.carbs ? 'bg-red-400' : 'bg-emerald-500'}`}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalC / (goals.carbs || 1)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-              </div>
-              
-              {items.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-40 text-slate-400">
-                  <PieChart size={40} className="mb-3 opacity-20" />
-                  <p className="text-xs">まだ記録がありません</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <AnimatePresence initial={false}>
-                    {items.map((item) => {
-                      const isFav = favorites.some(f => f.name === item.name && f.protein === item.protein && f.fat === item.fat && f.carbs === item.carbs);
-                      return (
-                      <motion.div
-                        key={item.id}
-                        initial={{ opacity: 0, y: 15, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                        className="group flex items-center justify-between p-3 rounded-2xl bg-white/40 backdrop-blur-md border border-white/40 hover:bg-white/80 transition-all hover:shadow-[0_4px_20px_rgba(0,0,0,0.01)]"
-                      >
-                        <div className="flex-1 min-w-0 pr-3">
-                          <div className="flex items-center gap-1.5 mb-0.5 min-w-0">
-                            <h3 className="text-xs sm:text-sm font-semibold text-slate-800 truncate">{item.name}</h3>
-                            {item.mealType && (
-                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${
-                                item.mealType === '朝食' ? 'bg-orange-50/70 text-orange-600 border-orange-100/60' :
-                                item.mealType === '昼食' ? 'bg-amber-50/70 text-amber-600 border-amber-100/60' :
-                                item.mealType === '夕食' ? 'bg-indigo-50/70 text-indigo-600 border-indigo-100/60' :
-                                'bg-emerald-50/70 text-emerald-600 border-emerald-100/60'
-                              }`}>
-                                {item.mealType}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center space-x-3 text-[11px] font-mono text-slate-500">
-                            <span className="flex items-center">
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mr-1"></span>
-                              P: {item.protein.toFixed(1)}g
-                            </span>
-                            <span className="flex items-center">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1"></span>
-                              F: {item.fat.toFixed(1)}g
-                            </span>
-                            <span className="flex items-center">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1"></span>
-                              C: {item.carbs.toFixed(1)}g
-                            </span>
-                          </div>
-                        </div>
-                        
-                        <div className="flex items-center space-x-1.5 sm:space-x-3">
-                          <div className="text-right hidden sm:block">
-                            <div className="text-xs sm:text-sm font-bold text-slate-700 font-mono">
-                              {item.calories.toFixed(0)} <span className="text-[10px] text-slate-400 font-sans font-normal">kcal</span>
-                            </div>
-                          </div>
-                          <div className="flex opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button
-                              onClick={() => toggleFavorite(item)}
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                isFav
-                                  ? 'text-amber-400 hover:text-amber-500 hover:bg-amber-50'
-                                  : 'text-slate-400 hover:text-amber-400 hover:bg-amber-50'
-                              }`}
-                              aria-label="お気に入り"
-                            >
-                              <Star size={16} fill={isFav ? "currentColor" : "none"} />
-                            </button>
-                            <button
-                              onClick={() => removeItem(item.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                              aria-label="削除"
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          </div>
-                        </div>
-                      </motion.div>
-                      );
-                    })}
-                  </AnimatePresence>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Column: Favorites */}
-          <div className="space-y-6">
-            {/* Favorites List (Vertical) */}
-            {favorites.length > 0 && (
-              <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50">
-                <h2 className="text-lg font-bold flex items-center mb-4 text-slate-800">
-                  <Star size={20} className="mr-2 text-amber-400" fill="currentColor" />
-                  お気に入り
-                </h2>
-                <div className="flex flex-col gap-2">
-                  {favorites.map(fav => (
-                    <div key={fav.id} className="flex items-stretch justify-between bg-amber-50/20 backdrop-blur-md border border-amber-100/40 rounded-2xl overflow-hidden group/fav transition-all hover:bg-amber-50/40">
-                      <button
-                        onClick={() => addFavoriteToToday(fav)}
-                        className="flex-1 flex items-center px-4 py-3 hover:bg-amber-100/20 transition-colors text-sm font-semibold text-amber-900 text-left overflow-hidden cursor-pointer"
-                      >
-                        <Plus size={16} className="mr-2.5 text-amber-500 shrink-0" />
-                        
-                        <div className="flex-1 overflow-hidden relative h-5 flex items-center mr-3">
-                          {fav.name.length >= 8 ? (
-                            <motion.div
-                              initial={{ x: "-100%", left: "0%" }}
-                              animate={{ x: "0%", left: "100%" }}
-                              transition={{ repeat: Infinity, duration: 8, ease: "linear" }}
-                              className="absolute whitespace-nowrap"
-                            >
-                              {fav.name}
-                            </motion.div>
-                          ) : (
-                            <span className="truncate">{fav.name}</span>
-                          )}
-                        </div>
-
-                        <span className="shrink-0 text-xs font-mono font-bold text-amber-600/80 ml-auto">
-                          {fav.calories.toFixed(0)}<span className="font-sans font-normal text-[10px] ml-0.5">kcal</span>
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => removeFavorite(fav.id)}
-                        className="shrink-0 flex items-center justify-center px-4 py-3 text-amber-400 hover:text-red-500 hover:bg-red-50/60 transition-colors border-l border-amber-100/30 cursor-pointer"
-                        title="お気に入りから削除"
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-        ) : activeTab === 'micro' ? (
-          <div className="space-y-5 max-w-5xl mx-auto animate-fade-in">
-            {/* Micro nutrients main panel */}
-            <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-4 sm:p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50">
-              <h2 className="text-base font-bold text-slate-800 flex items-center mb-4">
-                <Sparkles size={18} className="mr-2 text-indigo-500" />
-                今日の詳細栄養素 (ビタミン・ミネラル等)
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {/* 食物繊維 */}
-                <div className="bg-white/40 backdrop-blur-md rounded-2xl p-3.5 border border-white/50 shadow-sm flex flex-col justify-center">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-600">食物繊維</span>
-                    <div className="flex items-baseline space-x-1">
-                      <span className="text-sm font-extrabold text-slate-800 font-mono">
-                        <CountUp value={totalFiber} decimals={1} />
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-semibold">/ {goals.fiber || 20}g</span>
-                    </div>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div
-                      className="bg-indigo-500 h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalFiber / (goals.fiber || 20)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-
-                {/* 食塩相当量 */}
-                <div className="bg-white/40 backdrop-blur-md rounded-2xl p-3.5 border border-white/50 shadow-sm flex flex-col justify-center">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-600">食塩相当量</span>
-                    <div className="flex items-baseline space-x-1">
-                      <span className={`text-sm font-extrabold font-mono ${totalSalt > (goals.salt || 7.0) ? 'text-red-500' : 'text-slate-800'}`}>
-                        <CountUp value={totalSalt} decimals={1} />
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-semibold">/ {(goals.salt || 7.0).toFixed(1)}g以下</span>
-                    </div>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div
-                      className={`h-full rounded-full ${totalSalt > (goals.salt || 7.0) ? 'bg-red-500' : 'bg-indigo-500'}`}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalSalt / (goals.salt || 7.0)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-
-                {/* ビタミンC */}
-                <div className="bg-white/40 backdrop-blur-md rounded-2xl p-3.5 border border-white/50 shadow-sm flex flex-col justify-center">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-600">ビタミンC</span>
-                    <div className="flex items-baseline space-x-1">
-                      <span className="text-sm font-extrabold text-slate-800 font-mono">
-                        <CountUp value={totalVitaminC} decimals={1} />
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-semibold">/ {goals.vitaminC || 100}mg</span>
-                    </div>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div
-                      className="bg-indigo-500 h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalVitaminC / (goals.vitaminC || 100)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-
-                {/* カルシウム */}
-                <div className="bg-white/40 backdrop-blur-md rounded-2xl p-3.5 border border-white/50 shadow-sm flex flex-col justify-center">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-600">カルシウム</span>
-                    <div className="flex items-baseline space-x-1">
-                      <span className="text-sm font-extrabold text-slate-800 font-mono">
-                        <CountUp value={totalCalcium} decimals={1} />
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-semibold">/ {goals.calcium || 650}mg</span>
-                    </div>
-                  </div>
-                  <div className="w-full bg-slate-200/50 rounded-full h-1 overflow-hidden">
-                    <motion.div
-                      className="bg-indigo-500 h-full rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min((totalCalcium / (goals.calcium || 650)) * 100, 100)}%` }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    />
-                  </div>
-                </div>
-
-                {/* 鉄分 */}
-                <div className="bg-white/40 backdrop-blur-md rounded-2xl p-3.5 border border-white/50 shadow-sm flex flex-col justify-center">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-600">鉄分</span>
-                    <div className="flex items-baseline space-x-1">
-                      <span className="text-sm font-extrabold text-slate-800 font-mono">
-                        <CountUp value={totalIron} decimals={1} />
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-semibold">/ {goals.iron || 10}mg</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Micro nutrients food breakdowns */}
-            <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-4 sm:p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">本日の食品別詳細内訳</h3>
-              {items.length === 0 ? (
-                <div className="text-center py-8 text-slate-400 text-sm">
-                  食品が追加されていません。「今日」または「記録する」タブから追加してください。
-                </div>
-              ) : (
-                <div className="overflow-x-auto font-sans">
-                  <table className="w-full text-left border-collapse min-w-[600px]">
-                    <thead>
-                      <tr className="border-b border-white/50 text-[11px] font-bold text-slate-400 tracking-wider">
-                        <th className="py-2.5 px-3">食品名</th>
-                        <th className="py-2.5 px-3 text-right">食物繊維 (g)</th>
-                        <th className="py-2.5 px-3 text-right">食塩 (g)</th>
-                        <th className="py-2.5 px-3 text-right">ビタミンC (mg)</th>
-                        <th className="py-2.5 px-3 text-right">カルシウム (mg)</th>
-                        <th className="py-2.5 px-3 text-right">鉄分 (mg)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/30 text-xs text-slate-700">
-                      {items.map((item) => (
-                        <tr key={item.id} className="hover:bg-white/40 transition-colors">
-                          <td className="py-3 px-3 font-semibold text-slate-800 truncate max-w-[180px]">{item.name}</td>
-                          <td className="py-3 px-3 text-right font-mono text-slate-500">{(item.fiber || 0).toFixed(1)}</td>
-                          <td className="py-3 px-3 text-right font-mono text-slate-500">{(item.salt || 0).toFixed(1)}</td>
-                          <td className="py-3 px-3 text-right font-mono text-slate-500">{(item.vitaminC || 0).toFixed(1)}</td>
-                          <td className="py-3 px-3 text-right font-mono text-slate-500">{(item.calcium || 0).toFixed(1)}</td>
-                          <td className="py-3 px-3 text-right font-mono text-slate-500">{(item.iron || 0).toFixed(1)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
+        {items.length === 0 ? (
+          <Card>
+            <EmptyState
+              compact
+              icon={<Utensils size={24} />}
+              title="まだ記録がありません"
+              message="写真やフォームから、今日の食事を追加しましょう。"
+            />
+          </Card>
         ) : (
-          <div className="bg-white/60 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/50 animate-fade-in">
-            <h2 className="text-xl font-bold text-slate-800 mb-6">過去の記録</h2>
-            {history.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-64 text-slate-400">
-                <Activity size={48} className="mb-4 opacity-20" />
-                <p>まだ履歴がありません</p>
-                <p className="text-sm mt-2">1日経過すると自動的に履歴として保存されます</p>
-              </div>
-            ) : (
-              <div className="space-y-10">
-                {/* Chart & Period Filter Section */}
-                <div className="space-y-6">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <h3 className="font-bold text-slate-800 flex items-center">
-                      <PieChart size={20} className="mr-2 text-indigo-500" />
-                      栄養素・カロリー推移
-                    </h3>
-                    <div className="flex bg-white/40 border border-white/50 backdrop-blur-md p-1 rounded-xl w-fit shadow-sm">
-                      {(['1w', '1m', '3m'] as const).map((period) => {
-                        const label = period === '1w' ? '過去1週間' : period === '1m' ? '過去1ヶ月' : '過去3ヶ月';
-                        const isActive = historyPeriod === period;
-                        return (
-                          <button
-                            key={period}
-                            onClick={() => setHistoryPeriod(period)}
-                            className="relative px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer focus:outline-none"
-                            style={{ WebkitTapHighlightColor: 'transparent' }}
-                          >
-                            {isActive && (
-                              <motion.span
-                                layoutId="activeHistoryPeriod"
-                                className="absolute inset-0 bg-white/80 backdrop-blur-sm rounded-lg shadow-sm border border-white/50"
-                                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                              />
-                            )}
-                            <span className={`relative z-10 transition-colors duration-200 ${isActive ? 'text-indigo-600' : 'text-slate-500 hover:text-slate-800'}`}>
-                                {label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="h-64 sm:h-80 w-full mb-4">
-                    {chartData.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center h-full bg-white/30 backdrop-blur-md rounded-2xl border border-dashed border-white/60 text-slate-400 p-6">
-                        <Activity size={36} className="mb-2 opacity-20 animate-pulse" />
-                        <p className="text-sm font-medium">選択された期間のデータがありません</p>
-                      </div>
-                    ) : (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={chartData} margin={{ top: 10, right: 0, left: -20, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(226, 232, 240, 0.4)" />
-                          <XAxis dataKey="dateShort" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dy={10} />
-                          <YAxis yAxisId="left" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-                          <Tooltip
-                            contentStyle={{ borderRadius: '16px', border: '1px solid rgba(255, 255, 255, 0.5)', backgroundColor: 'rgba(255, 255, 255, 0.8)', backdropFilter: 'blur(16px)', boxShadow: '0 8px 30px rgb(0 0 0 / 0.04)' }}
-                            formatter={(value: number, name: string) => {
-                              if (name === 'calories') return [`${value.toFixed(0)} kcal`, '合計カロリー'];
-                              if (name === 'proteinKcal') return [`${(value/4).toFixed(1)} g`, 'タンパク質 (P)'];
-                              if (name === 'fatKcal') return [`${(value/9).toFixed(1)} g`, '脂質 (F)'];
-                              if (name === 'carbsKcal') return [`${(value/4).toFixed(1)} g`, '炭水化物 (C)'];
-                              return [value, name];
-                            }}
-                          />
-                          <Legend iconType="circle" wrapperStyle={{ fontSize: '12px', paddingTop: '20px' }} formatter={(value) => {
-                            if (value === 'calories') return '合計カロリー';
-                            if (value === 'proteinKcal') return 'タンパク質';
-                            if (value === 'fatKcal') return '脂質';
-                            if (value === 'carbsKcal') return '炭水化物';
-                            return value;
-                          }} />
-                          <Bar yAxisId="left" dataKey="proteinKcal" stackId="a" fill="#3b82f6" radius={[0, 0, 4, 4]} />
-                          <Bar yAxisId="left" dataKey="fatKcal" stackId="a" fill="#f59e0b" />
-                          <Bar yAxisId="left" dataKey="carbsKcal" stackId="a" fill="#10b981" radius={[4, 4, 0, 0]} />
-                          <Line yAxisId="left" type="monotone" dataKey="calories" stroke="#6366f1" strokeWidth={3} dot={{ r: 4, fill: '#6366f1', strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} />
-                        </ComposedChart>
-                      </ResponsiveContainer>
-                    )}
-                  </div>
-                </div>
-
-                {/* History List Section */}
-                <div className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-white/40 pt-6">
-                    <h3 className="font-bold text-slate-800 flex items-center">
-                      <ClipboardList size={20} className="mr-2 text-indigo-500" />
-                      履歴一覧
-                    </h3>
-                    
-                    {/* 検索バー */}
-                    <div className="relative w-full sm:w-72">
-                      <input
-                        type="text"
-                        placeholder="食品名、または日付で履歴を検索..."
-                        value={historySearchQuery}
-                        onChange={(e) => setHistorySearchQuery(e.target.value)}
-                        className="w-full bg-white/40 backdrop-blur-md border border-white/60 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:bg-white/60 focus:border-indigo-400/60 transition-all shadow-[0_4px_15px_rgba(0,0,0,0.01)]"
-                      />
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
-                        <Search size={14} />
-                      </span>
-                      {historySearchQuery && (
-                        <button
-                          onClick={() => setHistorySearchQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none p-0.5 rounded-full hover:bg-slate-200"
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  
-                  {filteredHistory.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-32 bg-white/30 backdrop-blur-md rounded-2xl border border-dashed border-white/60 text-slate-400">
-                      <p className="text-sm font-medium">検索条件に一致する記録はありません</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {filteredHistory.map((record, i) => {
-                        const pCal = record.protein * 4;
-                        const fCal = record.fat * 9;
-                        const cCal = record.carbs * 4;
-                        const totalCal = pCal + fCal + cCal;
-                        const pPct = totalCal > 0 ? (pCal / totalCal) * 100 : 0;
-                        const fPct = totalCal > 0 ? (fCal / totalCal) * 100 : 0;
-                        const cPct = totalCal > 0 ? (cCal / totalCal) * 100 : 0;
-
-                        return (
-                          <div key={record.date} className="group p-5 rounded-2xl bg-white/40 border border-white/50 backdrop-blur-md flex flex-col transition-all hover:bg-white/60 hover:shadow-[0_4px_20px_rgba(0,0,0,0.02)]">
-                            {editingHistoryDate === record.date ? (
-                              <div className="flex flex-col sm:flex-row items-center justify-between w-full gap-4">
-                                <div className="font-bold text-slate-700 text-lg sm:w-1/4">
-                                  {new Date(record.date).toLocaleDateString('ja-JP', { month: 'short', day: 'numeric' })}
-                                </div>
-                                <div className="flex-1 flex gap-2 w-full justify-center">
-                                  <div className="flex-1 max-w-24">
-                                    <label className="text-xs text-blue-600 font-bold block mb-1">P (g)</label>
-                                    <input type="number" step="any" value={editP} onChange={e => setEditP(e.target.value)} className="w-full bg-white/80 border border-white/80 rounded-lg px-2 py-1.5 text-slate-800 text-sm focus:ring-1 focus:ring-blue-500 font-mono shadow-sm" />
-                                  </div>
-                                  <div className="flex-1 max-w-24">
-                                    <label className="text-xs text-amber-600 font-bold block mb-1">F (g)</label>
-                                    <input type="number" step="any" value={editF} onChange={e => setEditF(e.target.value)} className="w-full bg-white/80 border border-white/80 rounded-lg px-2 py-1.5 text-slate-800 text-sm focus:ring-1 focus:ring-amber-500 font-mono shadow-sm" />
-                                  </div>
-                                  <div className="flex-1 max-w-24">
-                                    <label className="text-xs text-emerald-600 font-bold block mb-1">C (g)</label>
-                                    <input type="number" step="any" value={editC} onChange={e => setEditC(e.target.value)} className="w-full bg-white/80 border border-white/80 rounded-lg px-2 py-1.5 text-slate-800 text-sm focus:ring-1 focus:ring-emerald-500 font-mono shadow-sm" />
-                                  </div>
-                                  <div className="flex-1 max-w-24">
-                                    <label className="text-xs text-indigo-600 font-bold block mb-1">Kcal</label>
-                                    <input type="number" step="any" value={editKcal} onChange={e => setEditKcal(e.target.value)} className="w-full bg-white/80 border border-white/80 rounded-lg px-2 py-1.5 text-slate-800 text-sm focus:ring-1 focus:ring-indigo-500 font-mono shadow-sm" placeholder="Auto" />
-                                  </div>
-                                </div>
-                                <div className="flex gap-2 sm:w-1/4 justify-end">
-                                  <button onClick={() => setEditingHistoryDate(null)} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 rounded-lg transition-colors">
-                                    <X size={18} />
-                                  </button>
-                                  <button onClick={() => handleSaveHistory(record.date)} className="p-2 text-indigo-500 hover:text-white hover:bg-indigo-500 rounded-lg transition-colors">
-                                    <Check size={18} />
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="flex flex-col gap-3">
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                                  {/* ヘッダー: 日付 と 操作ボタン */}
-                                  <div className="flex items-center justify-between w-full sm:w-auto">
-                                    <div className="flex items-center gap-2 font-extrabold text-[#1C1C1E] text-lg sm:text-xl px-3.5 py-1.5 rounded-xl bg-white/70 border border-white/80 shadow-2xs">
-                                      <Calendar size={18} className="text-[#8E8E93]" />
-                                      {new Date(record.date).toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' })}
-                                    </div>
-                                    {/* スマホ用のアクションボタン (sm未満で表示) */}
-                                    <div className="flex gap-1 sm:hidden">
-                                      <button onClick={() => handleEditHistoryClick(record)} className="p-2 text-slate-400 hover:text-indigo-500 hover:bg-indigo-50/50 rounded-lg transition-colors">
-                                        <Edit2 size={18} />
-                                      </button>
-                                      <button onClick={() => handleDeleteHistory(record.date)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50/50 rounded-lg transition-colors">
-                                        <Trash2 size={18} />
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex flex-wrap items-center gap-3 sm:gap-6 w-full sm:w-auto">
-                                    <div className="flex items-baseline space-x-1">
-                                      <span className="text-2xl font-black font-mono text-indigo-600">{record.calories.toFixed(0)}</span>
-                                      <span className="text-xs text-slate-400 font-bold">kcal</span>
-                                    </div>
-                                    <div className="h-8 w-px bg-white/40 hidden sm:block"></div>
-                                    
-                                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-                                      <div className="flex flex-wrap gap-1.5 text-xs font-mono">
-                                        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-blue-50/40 border border-blue-100/40 text-blue-700 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
-                                          <span className="font-sans font-black text-[8px] sm:text-[9px] text-blue-500 bg-blue-100/50 px-1 rounded">P</span>
-                                          <span className="font-bold text-[11px] sm:text-xs">{record.protein.toFixed(1)}g</span>
-                                          <span className="text-[8px] sm:text-[9px] text-blue-400">({pPct.toFixed(0)}%)</span>
-                                        </div>
-                                        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-amber-50/40 border border-amber-100/40 text-amber-700 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
-                                          <span className="font-sans font-black text-[8px] sm:text-[9px] text-amber-500 bg-amber-100/50 px-1 rounded">F</span>
-                                          <span className="font-bold text-[11px] sm:text-xs">{record.fat.toFixed(1)}g</span>
-                                          <span className="text-[8px] sm:text-[9px] text-amber-400">({fPct.toFixed(0)}%)</span>
-                                        </div>
-                                        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-emerald-50/40 border border-emerald-100/40 text-emerald-700 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
-                                          <span className="font-sans font-black text-[8px] sm:text-[9px] text-emerald-500 bg-emerald-100/50 px-1 rounded">C</span>
-                                          <span className="font-bold text-[11px] sm:text-xs">{record.carbs.toFixed(1)}g</span>
-                                          <span className="text-[8px] sm:text-[9px] text-emerald-400">({cPct.toFixed(0)}%)</span>
-                                        </div>
-                                      </div>
-                                      
-                                      {totalCal > 0 && (
-                                        <div className="w-16 h-2 rounded-full overflow-hidden flex bg-slate-100 border border-slate-200/50 shadow-inner hidden md:flex">
-                                          <div className="bg-blue-500 transition-all duration-500" style={{ width: `${pPct}%` }} title={`P: ${pPct.toFixed(0)}%`} />
-                                          <div className="bg-amber-500 transition-all duration-500" style={{ width: `${fPct}%` }} title={`F: ${fPct.toFixed(0)}%`} />
-                                          <div className="bg-emerald-500 transition-all duration-500" style={{ width: `${cPct}%` }} title={`C: ${cPct.toFixed(0)}%`} />
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    {/* デスクトップ用のアクションボタン (sm以上で表示、ホバーで浮かび上がる) */}
-                                    <div className="h-8 w-px bg-white/40 hidden sm:block"></div>
-                                    <div className="hidden sm:flex gap-1 opacity-0 group-hover:opacity-100 transition-all duration-200">
-                                      <button onClick={() => handleEditHistoryClick(record)} className="p-2 text-slate-400 hover:text-indigo-500 hover:bg-white/80 rounded-lg transition-colors shadow-sm">
-                                        <Edit2 size={18} />
-                                      </button>
-                                      <button onClick={() => handleDeleteHistory(record.date)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-white/80 rounded-lg transition-colors shadow-sm">
-                                        <Trash2 size={18} />
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                                
-                                {/* その日の食品内訳 */}
-                                {record.items && record.items.length > 0 && (
-                                  <div className="mt-1 pt-2.5 border-t border-white/40 flex flex-wrap gap-1.5">
-                                    {record.items.map((item, idx) => (
-                                      <div key={item.id || idx} className="inline-flex items-center gap-1 bg-white/50 border border-white/80 rounded-lg px-2 py-0.5 text-xs text-slate-600 font-medium shadow-sm">
-                                        <span className="text-slate-700">{item.name}</span>
-                                        <span className="text-slate-400 text-[10px] font-mono">({item.calories.toFixed(0)}kcal)</span>
-                                        {item.mealType && (
-                                          <span className={`text-[8px] font-bold px-1 rounded ml-0.5 scale-90 ${
-                                            item.mealType === '朝食' ? 'bg-orange-50/60 text-orange-600 border border-orange-100/40' :
-                                            item.mealType === '昼食' ? 'bg-amber-50/60 text-amber-600 border border-amber-100/40' :
-                                            item.mealType === '夕食' ? 'bg-indigo-50/60 text-indigo-600 border border-indigo-100/40' :
-                                            'bg-emerald-50/60 text-emerald-600 border border-emerald-100/40'
-                                          }`}>
-                                            {item.mealType}
-                                          </span>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* バックアップ・復元セクション */}
-            <div className="mt-8 bg-white/40 border border-white/50 backdrop-blur-md rounded-3xl p-6 shadow-[0_4px_20px_rgba(0,0,0,0.01)] animate-fade-in">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center mb-2">
-                <Settings size={20} className="mr-2 text-indigo-500 animate-spin-slow" />
-                データのバックアップと復元（データ消失対策）
-              </h3>
-              <p className="text-xs text-slate-500 mb-6 leading-relaxed">
-                スマホブラウザのキャッシュ自動削除ポリシー（iOS Safariなど）や端末の変更、シークレットモード使用時でも、バックアップがあればデータを100%復元できます。定期的なバックアップを推奨します。
-              </p>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* ファイルで保存・復元 */}
-                <div className="bg-white/40 backdrop-blur-md p-5 rounded-2xl border border-white/60 flex flex-col justify-between shadow-sm">
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-800 flex items-center mb-1">
-                      <Download size={16} className="mr-1.5 text-indigo-500" />
-                      ファイルで管理する
-                    </h4>
-                    <p className="text-xs text-slate-400 mb-4">
-                      JSONファイルとして端末にダウンロード保存したり、ファイルから以前の状態に丸ごと復元します。
-                    </p>
-                  </div>
-                  <div className="flex flex-col gap-2.5">
-                    <button
-                      onClick={handleExportJSON}
-                      className="w-full flex items-center justify-center gap-2 bg-indigo-50/60 hover:bg-indigo-100/60 text-indigo-700 font-bold text-sm rounded-xl py-2.5 transition-all border border-indigo-100/40 cursor-pointer shadow-sm active:scale-95"
-                    >
-                      <Download size={16} />
-                      バックアップファイルを保存
-                    </button>
-                    <label className="w-full flex items-center justify-center gap-2 bg-slate-100/60 hover:bg-slate-200/60 text-slate-700 font-bold text-sm rounded-xl py-2.5 transition-all cursor-pointer border border-slate-200/40 shadow-sm active:scale-95">
-                      <Upload size={16} />
-                      ファイルを読み込んで復元
-                      <input
-                        type="file"
-                        accept=".json"
-                        onChange={handleImportJSON}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {/* コードで保存・復元 */}
-                <div className="bg-white/40 backdrop-blur-md p-5 rounded-2xl border border-white/60 flex flex-col justify-between shadow-sm">
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-800 flex items-center mb-1">
-                      <FileText size={16} className="mr-1.5 text-amber-500" />
-                      コードで管理する
-                    </h4>
-                    <p className="text-xs text-slate-400 mb-4">
-                      生成された暗号コードをコピーして、メモ帳やLINE、自分宛てメール等に貼り付けて保管できます。
-                    </p>
-                  </div>
-                  <div className="flex flex-col gap-2.5">
-                    <button
-                      onClick={handleGenerateBackupCode}
-                      className="w-full flex items-center justify-center gap-2 bg-amber-50/60 hover:bg-amber-100/60 text-amber-700 font-bold text-sm rounded-xl py-2.5 transition-all border border-amber-100/40 cursor-pointer shadow-sm active:scale-95"
-                    >
-                      <Copy size={16} />
-                      バックアップコードをコピー
-                    </button>
-                    <button
-                      onClick={() => setShowBackupCodeArea(!showBackupCodeArea)}
-                      className="w-full flex items-center justify-center gap-2 bg-slate-100/60 hover:bg-slate-200/60 text-slate-700 font-bold text-sm rounded-xl py-2.5 transition-all border border-slate-200/40 cursor-pointer shadow-sm active:scale-95"
-                    >
-                      <ClipboardList size={16} />
-                      コードから復元画面を開く
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* コード入力エリアの表示 */}
-              <AnimatePresence>
-                {showBackupCodeArea && (
+          <List>
+            <AnimatePresence initial={false}>
+              {items.map(item => {
+                const fav = isFavorite(item);
+                return (
                   <motion.div
+                    key={item.id}
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                    className="overflow-hidden mt-4"
+                    transition={spring}
+                    className="ios-row overflow-hidden"
                   >
-                    <div className="bg-white/60 backdrop-blur-md p-4 rounded-2xl border border-white/60 mt-2 shadow-inner">
-                      <label className="block text-xs font-bold text-slate-700 mb-2">
-                        バックアップコードを入力
-                      </label>
-                      <textarea
-                        value={backupCodeInput}
-                        onChange={(e) => setBackupCodeInput(e.target.value)}
-                        placeholder="コピーした長いバックアップコードをここに貼り付けてください..."
-                        className="w-full h-24 bg-white/50 border border-white/80 rounded-xl p-3 text-xs font-mono text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:bg-white/80 transition-all resize-none mb-3 shadow-[0_2px_10px_rgba(0,0,0,0.01)]"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleImportFromBackupCode}
-                          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl py-2.5 transition-colors cursor-pointer shadow-sm active:scale-95"
-                        >
-                          コードからデータを復元
-                        </button>
-                        <button
-                          onClick={() => {
-                            setBackupCodeInput('');
-                            setShowBackupCodeArea(false);
-                          }}
-                          className="px-4 bg-white/80 hover:bg-white text-slate-700 font-bold text-sm rounded-xl py-2.5 transition-colors border border-white/80 cursor-pointer shadow-sm active:scale-95"
-                        >
-                          キャンセル
-                        </button>
+                    <div className="flex items-center gap-1 py-2 pl-4 pr-1">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-body font-medium text-label">{item.name}</span>
+                          {item.mealType && <Pill>{item.mealType}</Pill>}
+                        </div>
+                        {macroLine(item.protein, item.fat, item.carbs)}
                       </div>
+                      <span className="shrink-0 pl-2 text-right leading-tight">
+                        <span className="num block text-headline font-semibold text-label">{fmt(item.calories)}</span>
+                        <span className="block text-caption-2 text-label-2">kcal</span>
+                      </span>
+                      <IconButton
+                        label={fav ? `${item.name}をお気に入りから外す` : `${item.name}をお気に入りに追加`}
+                        active={fav}
+                        onClick={() => toggleFavorite(item)}
+                        className={fav ? 'text-tint' : undefined}
+                      >
+                        <Star size={19} fill={fav ? 'currentColor' : 'none'} />
+                      </IconButton>
+                      <IconButton label={`${item.name}を削除`} onClick={() => removeItem(item.id)} className="hover:text-danger">
+                        <Trash2 size={18} />
+                      </IconButton>
                     </div>
                   </motion.div>
-                )}
-              </AnimatePresence>
+                );
+              })}
+            </AnimatePresence>
+          </List>
+        )}
+      </Section>
 
-               {/* Firebase (クラウド同期) に関するメッセージ */}
-               <div className="mt-6 border-t border-white/40 pt-4 flex flex-col sm:flex-row items-center gap-4 text-slate-400">
-                 <div className="bg-indigo-50/60 border border-indigo-100/40 p-2 rounded-xl shrink-0 text-indigo-600 shadow-sm">
-                   <Sparkles size={18} />
-                 </div>
-                 <div className="text-left">
-                   <h5 className="text-xs font-bold text-slate-700 mb-0.5">クラウド自動同期が有効になりました！</h5>
-                   <p className="text-[10px] text-slate-400 leading-relaxed">
-                     ページ上部にある「Googleでクラウド同期する」ボタンからサインインしていただくと、入力したすべてのデータがリアルタイムで安全にクラウドに保存されます。手動でのエクスポートやバックアップコードの管理なしで、スマホやPCのどの端末からでも自動的に同期されます。
-                   </p>
-                 </div>
-               </div>
+      {favorites.length > 0 && (
+        <Section title="お気に入り" footer="タップすると、今日の記録にすぐ追加されます。">
+          <List inset={58}>
+            {favorites.map(fav => (
+              <div key={fav.id} className="ios-row flex items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic(10);
+                    addFavoriteToToday(fav);
+                    setBackupMessage({ text: `「${fav.name}」を追加しました`, type: 'success' });
+                  }}
+                  aria-label={`${fav.name}を今日の記録に追加`}
+                  className="row-press flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 pl-4 text-left"
+                >
+                  <span className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-tint text-white">
+                    <Plus size={18} strokeWidth={2.6} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-body text-label">{fav.name}</span>
+                    {macroLine(fav.protein, fav.fat, fav.carbs)}
+                  </span>
+                  <span className="shrink-0 text-subhead text-label-2 tabular">{fmt(fav.calories)} kcal</span>
+                </button>
+                <IconButton label={`${fav.name}をお気に入りから削除`} onClick={() => removeFavorite(fav.id)}>
+                  <X size={18} />
+                </IconButton>
+              </div>
+            ))}
+          </List>
+        </Section>
+      )}
+    </>
+  );
+
+  /* ── 栄養素 ───────────────────────────────────────────────── */
+
+  const renderMicro = () => (
+    <>
+      <LargeTitle overline="ビタミン・ミネラル" title="栄養素" trailing={accountButton} />
+
+      <Section title="今日の合計" footer="食塩相当量は上限の目安です。目標値は「設定 › 栄養目標」で変更できます。">
+        <List>
+          {MICRO_NUTRIENTS.map(n => {
+            const total = microTotals[n.key];
+            const goal = goals[n.key] || n.fallback;
+            const over = n.limit && total > goal;
+            const met = !n.limit && total >= goal;
+            return (
+              <div key={n.key} className="ios-row px-4 py-3.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-body text-label">{n.label}</span>
+                  <span className="text-subhead text-label-2 tabular">
+                    <span className={cx('num text-headline font-semibold', over ? 'text-danger' : 'text-label')}>
+                      <CountUp value={total} decimals={1} />
+                    </span>{' '}
+                    / {n.limit ? `${goal.toFixed(1)} ${n.unit} 以下` : `${fmt(goal)} ${n.unit}`}
+                  </span>
+                </div>
+                <div className="mt-2">
+                  <ProgressBar
+                    value={total / goal}
+                    color={over ? 'var(--danger)' : met ? 'var(--success)' : 'var(--label)'}
+                    label={`${n.label}の目標達成率`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </List>
+      </Section>
+
+      <Section title="食品別の内訳">
+        {items.length === 0 ? (
+          <Card>
+            <EmptyState
+              compact
+              icon={<Leaf size={24} />}
+              title="食品がありません"
+              message="「今日」または「記録」タブで食品を追加すると、ここに内訳が表示されます。"
+              action={
+                <Button variant="tinted" size="sm" onClick={() => switchTab('add')}>
+                  記録する
+                </Button>
+              }
+            />
+          </Card>
+        ) : (
+          <List>
+            {items.map(item => (
+              <div key={item.id} className="ios-row px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-body font-medium text-label">{item.name}</span>
+                  {item.mealType && <Pill>{item.mealType}</Pill>}
+                </div>
+                <dl className="mt-2 grid grid-cols-5 gap-1.5">
+                  {MICRO_NUTRIENTS.map(n => (
+                    <div key={n.key} className="min-w-0 rounded-[10px] bg-fill-2 px-1 py-1.5 text-center">
+                      <dt className="truncate text-caption-2 text-label-2">{n.short}</dt>
+                      <dd className="num text-footnote font-semibold text-label">{(item[n.key] || 0).toFixed(1)}</dd>
+                      <dd className="text-caption-2 text-label-2">{n.unit}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </List>
+        )}
+      </Section>
+    </>
+  );
+
+  /* ── 履歴 ─────────────────────────────────────────────────── */
+
+  const renderHistory = () => (
+    <>
+      <LargeTitle overline="これまでの記録" title="履歴" trailing={accountButton} />
+
+      {history.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<ChartColumn size={26} />}
+            title="まだ履歴がありません"
+            message="日付が変わると、その日の記録が自動的に履歴として保存されます。"
+          />
+        </Card>
+      ) : (
+        <>
+          <Segmented
+            label="表示する期間"
+            value={historyPeriod}
+            onChange={setHistoryPeriod}
+            options={[
+              { value: '1w', label: '1週間' },
+              { value: '1m', label: '1か月' },
+              { value: '3m', label: '3か月' },
+            ]}
+          />
+
+          <Card className="px-4 pb-3 pt-4">
+            <p className="text-footnote text-label-2">1日あたりの平均</p>
+            <p className="mt-0.5">
+              <span className="num text-title-1 font-bold text-label">{fmt(historyAvgKcal)}</span>
+              <span className="text-subhead text-label-2"> kcal</span>
+            </p>
+
+            <div className="mt-3 h-56 sm:h-64">
+              {chartData.length === 0 ? (
+                <EmptyState compact icon={<ChartColumn size={24} />} title="この期間のデータはありません" />
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={chartData} margin={{ top: 8, right: 4, left: -14, bottom: 0 }}>
+                    <CartesianGrid vertical={false} stroke={palette.grid} />
+                    <XAxis
+                      dataKey="dateShort"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: palette.label2, fontSize: 11 }}
+                      dy={6}
+                      minTickGap={12}
+                    />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fill: palette.label2, fontSize: 11 }} width={48} />
+                    <Tooltip
+                      cursor={{ fill: palette.grid }}
+                      contentStyle={{
+                        borderRadius: 14,
+                        border: 'none',
+                        background: palette.surface,
+                        boxShadow: '0 8px 30px rgba(0,0,0,0.14)',
+                        fontSize: 13,
+                        color: palette.label,
+                      }}
+                      labelStyle={{ color: palette.label2, marginBottom: 4 }}
+                      formatter={(value: number, name: string) => {
+                        if (name === 'calories') return [`${value.toFixed(0)} kcal`, '合計カロリー'];
+                        if (name === 'proteinKcal') return [`${(value / 4).toFixed(1)} g`, 'タンパク質 (P)'];
+                        if (name === 'fatKcal') return [`${(value / 9).toFixed(1)} g`, '脂質 (F)'];
+                        if (name === 'carbsKcal') return [`${(value / 4).toFixed(1)} g`, '炭水化物 (C)'];
+                        return [value, name];
+                      }}
+                    />
+                    <Bar dataKey="proteinKcal" stackId="a" fill={palette.p} maxBarSize={24} />
+                    <Bar dataKey="fatKcal" stackId="a" fill={palette.f} maxBarSize={24} />
+                    <Bar dataKey="carbsKcal" stackId="a" fill={palette.c} maxBarSize={24} radius={[4, 4, 0, 0]} />
+                    <Line
+                      type="monotone"
+                      dataKey="calories"
+                      stroke={palette.label}
+                      strokeWidth={2}
+                      dot={{ r: 2.5, fill: palette.label, strokeWidth: 0 }}
+                      activeDot={{ r: 4.5 }}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              )}
             </div>
+
+            <div aria-hidden className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-2 text-caption text-label-2">
+              <span className="flex items-center gap-1.5"><Dot color="var(--p)" size={7} />タンパク質</span>
+              <span className="flex items-center gap-1.5"><Dot color="var(--f)" size={7} />脂質</span>
+              <span className="flex items-center gap-1.5"><Dot color="var(--c)" size={7} />炭水化物</span>
+              <span className="flex items-center gap-1.5"><span className="h-0.5 w-3.5 rounded-full bg-label" />合計エネルギー</span>
+            </div>
+          </Card>
+
+          <div role="search" className="relative">
+            <Search size={17} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-label-2" />
+            <input
+              type="search"
+              aria-label="履歴を検索"
+              placeholder="食品名や日付で検索"
+              value={historySearchQuery}
+              onChange={e => setHistorySearchQuery(e.target.value)}
+              enterKeyHint="search"
+              className="h-11 w-full rounded-control bg-fill pl-10 pr-11 text-body text-label outline-none placeholder:text-label-2 focus-visible:ring-2 focus-visible:ring-tint/50"
+            />
+            {historySearchQuery && (
+              <button
+                type="button"
+                aria-label="検索語をクリア"
+                onClick={() => setHistorySearchQuery('')}
+                className="absolute right-0 top-0 flex size-11 cursor-pointer items-center justify-center"
+              >
+                <span className="flex size-[18px] items-center justify-center rounded-full bg-label-3 text-bg">
+                  <X size={12} strokeWidth={3} />
+                </span>
+              </button>
+            )}
           </div>
+
+          {filteredHistory.length === 0 ? (
+            <Card>
+              <EmptyState
+                compact
+                icon={<Search size={24} />}
+                title="一致する記録はありません"
+                message="期間や検索キーワードを変えてみてください。"
+              />
+            </Card>
+          ) : (
+            <div className="space-y-3">
+              {filteredHistory.map(record => {
+                const pCal = record.protein * 4;
+                const fCal = record.fat * 9;
+                const cCal = record.carbs * 4;
+                const totalCal = pCal + fCal + cCal;
+                const pPct = totalCal > 0 ? (pCal / totalCal) * 100 : 0;
+                const fPct = totalCal > 0 ? (fCal / totalCal) * 100 : 0;
+                const cPct = totalCal > 0 ? (cCal / totalCal) * 100 : 0;
+                const dateLabel = longDate(record.date);
+                const expanded = expandedDates.has(record.date) || !!historySearchQuery.trim();
+
+                return (
+                  <Card key={record.date} className="overflow-hidden">
+                    <div className="flex items-start gap-1 pl-4 pr-1 pt-3">
+                      <div className="min-w-0 flex-1 pt-0.5">
+                        <h3 className="text-headline font-semibold text-label">{dateLabel}</h3>
+                        <p className="mt-0.5">
+                          <span className="num text-title-2 font-bold text-label">{fmt(record.calories)}</span>
+                          <span className="text-subhead text-label-2"> kcal</span>
+                        </p>
+                      </div>
+                      <IconButton label={`${dateLabel}の記録を編集`} onClick={() => handleEditHistoryClick(record)}>
+                        <Pencil size={18} />
+                      </IconButton>
+                      <IconButton
+                        label={`${dateLabel}の記録を削除`}
+                        onClick={() => setPendingDeleteDate(record.date)}
+                        className="hover:text-danger"
+                      >
+                        <Trash2 size={18} />
+                      </IconButton>
+                    </div>
+
+                    <div className="px-4 pb-4 pt-2.5">
+                      {totalCal > 0 && <StackedBar p={pPct} f={fPct} c={cPct} height={6} />}
+                      <dl className="mt-3 grid grid-cols-3 gap-2">
+                        {([
+                          ['タンパク質', record.protein, pPct, 'var(--p)'],
+                          ['脂質', record.fat, fPct, 'var(--f)'],
+                          ['炭水化物', record.carbs, cPct, 'var(--c)'],
+                        ] as const).map(([label, grams, pct, col]) => (
+                          <div key={label} className="min-w-0">
+                            <dt className="flex items-center gap-1.5 text-caption text-label-2">
+                              <Dot color={col} size={6} />
+                              {label}
+                            </dt>
+                            <dd className="mt-0.5 tabular">
+                              <span className="num text-headline font-semibold text-label">{grams.toFixed(1)}</span>
+                              <span className="text-caption text-label-2"> g · {pct.toFixed(0)}%</span>
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+
+                    {record.items && record.items.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => {
+                            haptic(5);
+                            toggleDate(record.date);
+                          }}
+                          className="hairline-t row-press flex min-h-11 w-full cursor-pointer items-center justify-between px-4 text-subhead text-tint"
+                        >
+                          <span>{expanded ? '食品を隠す' : `${record.items.length}品目の食品を表示`}</span>
+                          <ChevronDown
+                            size={18}
+                            aria-hidden
+                            className={cx('transition-transform duration-200', expanded && 'rotate-180')}
+                          />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {expanded && (
+                            <motion.ul
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={spring}
+                              className="ios-list hairline-t overflow-hidden"
+                            >
+                              {record.items.map((item, idx) => (
+                                <li key={item.id || idx} className="ios-row flex min-h-11 items-center gap-2 px-4 py-2">
+                                  <span className="min-w-0 flex-1 truncate text-subhead text-label">{item.name}</span>
+                                  {item.mealType && <Pill>{item.mealType}</Pill>}
+                                  <span className="shrink-0 text-subhead text-label-2 tabular">{fmt(item.calories)} kcal</span>
+                                </li>
+                              ))}
+                            </motion.ul>
+                          )}
+                        </AnimatePresence>
+                      </>
+                    )}
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      <List inset={58}>
+        <Row
+          icon={<IconTile><HardDriveDownload size={17} /></IconTile>}
+          title="データのバックアップと復元"
+          subtitle="ファイルやコードで保存・復元できます"
+          chevron
+          onClick={() => openSettings('backup')}
+        />
+      </List>
+    </>
+  );
+
+  /* ── 設定シート ───────────────────────────────────────────── */
+
+  const goalEnergy = {
+    p: (Number(goalInputs.protein) || 0) * 4,
+    f: (Number(goalInputs.fat) || 0) * 9,
+    c: (Number(goalInputs.carbs) || 0) * 4,
+  };
+  const goalEnergySum = goalEnergy.p + goalEnergy.f + goalEnergy.c;
+  const goalPct = (v: number) => (goalEnergySum > 0 ? Math.round((v / goalEnergySum) * 100) : 0);
+
+  const renderSettingsRoot = () => (
+    <>
+      <div>
+        <GroupLabel>アカウント</GroupLabel>
+        {user ? (
+          <List inset={76}>
+            <div className="ios-row flex items-center gap-3 px-4 py-3">
+              {user.photoURL ? (
+                <img src={user.photoURL} alt="" referrerPolicy="no-referrer" className="size-12 rounded-full object-cover" />
+              ) : (
+                <span className="flex size-12 items-center justify-center rounded-full bg-fill text-label-2">
+                  <UserRound size={24} />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-headline font-semibold text-label">{user.displayName || 'ユーザー'}</p>
+                <p className="mt-0.5 flex items-center gap-1.5 text-footnote text-label-2">
+                  {isSyncing ? (
+                    <>
+                      <Spinner size={13} />
+                      同期しています…
+                    </>
+                  ) : (
+                    <>
+                      <CloudCheck size={15} className="text-success" aria-hidden />
+                      Googleアカウントと同期中
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+            <Row
+              center
+              destructive
+              icon={<LogOut size={18} className="text-danger" aria-hidden />}
+              title="ログアウト"
+              onClick={handleSignOut}
+              disabled={isSyncing}
+            />
+          </List>
+        ) : (
+          <Card className="p-5 text-center">
+            <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-tint/12 text-tint">
+              <Cloud size={28} />
+            </span>
+            <p className="mt-3 text-headline font-semibold text-label">クラウド同期（無料）</p>
+            <p className="mx-auto mt-1 max-w-sm text-subhead text-label-2">
+              Googleでサインインすると記録がクラウドに保存され、どのデバイスからでも同じデータを使えます。
+            </p>
+            <Button className="mt-4" size="lg" block loading={isSyncing} disabled={isSyncing} onClick={handleSignIn}>
+              {isSyncing ? '接続しています…' : 'Googleでサインイン'}
+            </Button>
+          </Card>
         )}
       </div>
-    </div>
+
+      <div>
+        <GroupLabel>目標</GroupLabel>
+        <List inset={58}>
+          <Row
+            icon={<IconTile><Target size={17} /></IconTile>}
+            title="栄養目標"
+            value={`${fmt(goals.calories)} kcal`}
+            chevron
+            onClick={() => pushSettings('goals')}
+          />
+        </List>
+      </div>
+
+      <div>
+        <GroupLabel>データ</GroupLabel>
+        <List inset={58}>
+          <Row
+            icon={<IconTile><HardDriveDownload size={17} /></IconTile>}
+            title="バックアップと復元"
+            chevron
+            onClick={() => pushSettings('backup')}
+          />
+        </List>
+      </div>
+
+      <p className="pb-2 text-center text-footnote text-label-2">
+        PFCバランス
+        <br />
+        記録はこの端末{user ? 'とクラウド' : ''}に保存されています。
+      </p>
+    </>
+  );
+
+  const renderSettingsGoals = () => (
+    <form id="goals-form" onSubmit={handleSaveGoals} className="space-y-7">
+      <div>
+        <GroupLabel>エネルギー</GroupLabel>
+        <List>
+          <NumberRow
+            label="1日の目標"
+            unit="kcal"
+            value={goalInputs.calories}
+            onChange={v => setGoalInputs({ ...goalInputs, calories: Number(v) })}
+          />
+        </List>
+      </div>
+
+      <div>
+        <GroupLabel>PFC</GroupLabel>
+        <List inset={36}>
+          <NumberRow label="タンパク質" dot="var(--p)" unit="g" value={goalInputs.protein} onChange={v => setGoalInputs({ ...goalInputs, protein: Number(v) })} />
+          <NumberRow label="脂質" dot="var(--f)" unit="g" value={goalInputs.fat} onChange={v => setGoalInputs({ ...goalInputs, fat: Number(v) })} />
+          <NumberRow label="炭水化物" dot="var(--c)" unit="g" value={goalInputs.carbs} onChange={v => setGoalInputs({ ...goalInputs, carbs: Number(v) })} />
+        </List>
+        <div className="px-4 pt-2.5">
+          <StackedBar p={goalPct(goalEnergy.p)} f={goalPct(goalEnergy.f)} c={goalPct(goalEnergy.c)} height={6} />
+          <p className="mt-1.5 text-footnote text-label-2 tabular">
+            エネルギー比 P {goalPct(goalEnergy.p)}% · F {goalPct(goalEnergy.f)}% · C {goalPct(goalEnergy.c)}%（PFC合計 {fmt(goalEnergySum)} kcal）
+          </p>
+        </div>
+      </div>
+
+      <div>
+        <GroupLabel>詳細栄養素</GroupLabel>
+        <List>
+          {MICRO_NUTRIENTS.map(n => (
+            <React.Fragment key={n.key}>
+              <NumberRow
+                label={n.limit ? `${n.label}（上限）` : n.label}
+                unit={n.unit}
+                value={goalInputs[n.key]}
+                onChange={v => setGoalInputs({ ...goalInputs, [n.key]: Number(v) })}
+              />
+            </React.Fragment>
+          ))}
+        </List>
+      </div>
+
+      <Button type="submit" size="lg" block>
+        目標を保存
+      </Button>
+    </form>
+  );
+
+  const renderSettingsBackup = () => (
+    <>
+      <p className="px-1 text-subhead text-label-2">
+        ブラウザのデータ削除や機種変更に備えて、定期的なバックアップをおすすめします。バックアップがあれば、記録をすべて復元できます。
+      </p>
+
+      <div>
+        <GroupLabel>ファイル</GroupLabel>
+        <List inset={58}>
+          <Row
+            icon={<IconTile><Download size={17} /></IconTile>}
+            title="バックアップを書き出す"
+            subtitle="JSONファイルとして端末に保存します"
+            onClick={handleExportJSON}
+          />
+          <label className="ios-row row-press flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2.5 has-[input:focus-visible]:bg-fill">
+            <IconTile><Upload size={17} /></IconTile>
+            <span className="min-w-0 flex-1">
+              <span className="block text-body text-label">ファイルから復元</span>
+              <span className="mt-0.5 block text-footnote text-label-2">保存したJSONファイルを読み込みます</span>
+            </span>
+            <input type="file" accept=".json,application/json" onChange={handleImportJSON} className="sr-only" />
+          </label>
+        </List>
+      </div>
+
+      <div>
+        <GroupLabel>バックアップコード</GroupLabel>
+        <List inset={58}>
+          <Row
+            icon={<IconTile><Copy size={17} /></IconTile>}
+            title="コードをコピー"
+            subtitle="メモやメッセージに貼り付けて保管できます"
+            onClick={handleGenerateBackupCode}
+          />
+          <Row
+            icon={<IconTile><ClipboardList size={17} /></IconTile>}
+            title="コードから復元"
+            expanded={showBackupCodeArea}
+            trailing={
+              <ChevronDown
+                size={20}
+                aria-hidden
+                className={cx('shrink-0 text-label-3 transition-transform duration-200', showBackupCodeArea && 'rotate-180')}
+              />
+            }
+            onClick={() => setShowBackupCodeArea(!showBackupCodeArea)}
+          />
+        </List>
+        <AnimatePresence initial={false}>
+          {showBackupCodeArea && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={spring}
+              className="overflow-hidden"
+            >
+              <div className="space-y-3 pt-3">
+                <Card className="transition-shadow focus-within:ring-2 focus-within:ring-tint/50">
+                  <textarea
+                    aria-label="バックアップコード"
+                    value={backupCodeInput}
+                    onChange={e => setBackupCodeInput(e.target.value)}
+                    placeholder="コピーしたバックアップコードをここに貼り付けてください"
+                    rows={4}
+                    className="block w-full resize-none break-all bg-transparent p-4 font-mono text-callout text-label outline-none placeholder:font-sans placeholder:text-label-3"
+                  />
+                </Card>
+                <div className="flex gap-2.5">
+                  <Button
+                    variant="gray"
+                    size="md"
+                    className="flex-1"
+                    onClick={() => {
+                      setBackupCodeInput('');
+                      setShowBackupCodeArea(false);
+                    }}
+                  >
+                    キャンセル
+                  </Button>
+                  <Button size="md" className="flex-1" onClick={handleImportFromBackupCode} disabled={!backupCodeInput.trim()}>
+                    復元する
+                  </Button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      <Card className="flex gap-3 p-4">
+        {user ? (
+          <CloudCheck size={22} className="mt-0.5 shrink-0 text-success" aria-hidden />
+        ) : (
+          <Cloud size={22} className="mt-0.5 shrink-0 text-tint" aria-hidden />
+        )}
+        <div>
+          <p className="text-subhead font-semibold text-label">
+            {user ? 'クラウド同期が有効です' : 'クラウド同期も使えます'}
+          </p>
+          <p className="mt-0.5 text-footnote text-label-2">
+            {user
+              ? 'すべてのデータが自動でクラウドに保存され、端末間で同期されています。'
+              : '設定のアカウントからGoogleでサインインすると、すべてのデータが自動でクラウドに保存され、手動のバックアップなしで端末間を同期できます。'}
+          </p>
+        </div>
+      </Card>
+    </>
+  );
+
+  const settingsTitle =
+    settingsPage === 'root' ? '設定' : settingsPage === 'goals' ? '栄養目標' : 'バックアップと復元';
+
+  /* ── Layout ───────────────────────────────────────────────── */
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-dvh bg-bg text-label">
+        <Toast message={backupMessage} onClose={() => setBackupMessage(null)} />
+        <TopBar title={TAB_TITLE[activeTab]} visible={scrolled} />
+
+        <main
+          id={`panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${activeTab}`}
+          className="mx-auto max-w-[680px] pb-[calc(env(safe-area-inset-bottom)+116px)] pl-[max(16px,env(safe-area-inset-left))] pr-[max(16px,env(safe-area-inset-right))]"
+        >
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+            className="space-y-7"
+          >
+            {activeTab === 'today' && renderToday()}
+            {activeTab === 'add' && renderAdd()}
+            {activeTab === 'micro' && renderMicro()}
+            {activeTab === 'history' && renderHistory()}
+          </motion.div>
+        </main>
+
+        <TabBar tabs={TABS} active={activeTab} onChange={switchTab} />
+
+        {/* Settings: account, goals, backup */}
+        <Sheet
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          title={settingsTitle}
+          leading={
+            settingsPage === 'root' ? null : settingsEntry === 'root' ? (
+              <BarButton onClick={popSettings} ariaLabel="設定に戻る">
+                <ChevronLeft size={24} strokeWidth={2.4} className="-ml-1.5" aria-hidden />
+                設定
+              </BarButton>
+            ) : (
+              <BarButton onClick={() => setSettingsOpen(false)}>キャンセル</BarButton>
+            )
+          }
+          trailing={
+            settingsPage === 'goals' ? (
+              <BarButton type="submit" form="goals-form" bold>
+                保存
+              </BarButton>
+            ) : (
+              <BarButton bold onClick={() => setSettingsOpen(false)}>
+                完了
+              </BarButton>
+            )
+          }
+        >
+          <AnimatePresence mode="popLayout" initial={false} custom={settingsDir}>
+            <motion.div
+              key={settingsPage}
+              custom={settingsDir}
+              variants={{
+                enter: (d: number) => ({ x: d > 0 ? '100%' : '-25%', opacity: d > 0 ? 1 : 0.5 }),
+                center: { x: 0, opacity: 1 },
+                exit: (d: number) => ({ x: d > 0 ? '-25%' : '100%', opacity: d > 0 ? 0.5 : 1 }),
+              }}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={{ type: 'spring', stiffness: 380, damping: 40 }}
+              className="space-y-7"
+            >
+              {settingsPage === 'root' && renderSettingsRoot()}
+              {settingsPage === 'goals' && renderSettingsGoals()}
+              {settingsPage === 'backup' && renderSettingsBackup()}
+            </motion.div>
+          </AnimatePresence>
+        </Sheet>
+
+        {/* Edit a past day */}
+        <Sheet
+          open={!!editingRecord}
+          onClose={() => setEditingHistoryDate(null)}
+          title="記録を編集"
+          leading={<BarButton onClick={() => setEditingHistoryDate(null)}>キャンセル</BarButton>}
+          trailing={
+            <BarButton type="submit" form="history-edit-form" bold>
+              保存
+            </BarButton>
+          }
+        >
+          {shownEdit && (
+            <form
+              id="history-edit-form"
+              onSubmit={e => {
+                e.preventDefault();
+                handleSaveHistory(shownEdit.date);
+              }}
+              className="space-y-7"
+            >
+              <p className="text-center text-subhead font-semibold text-label-2">{longDate(shownEdit.date, 'long')}</p>
+              <div>
+                <GroupLabel>栄養素</GroupLabel>
+                <List inset={36}>
+                  <NumberRow label="タンパク質" dot="var(--p)" unit="g" value={editP} onChange={setEditP} />
+                  <NumberRow label="脂質" dot="var(--f)" unit="g" value={editF} onChange={setEditF} />
+                  <NumberRow label="炭水化物" dot="var(--c)" unit="g" value={editC} onChange={setEditC} />
+                  <NumberRow label="エネルギー" unit="kcal" value={editKcal} onChange={setEditKcal} placeholder="自動" />
+                </List>
+                <p className="px-4 pt-1.5 text-footnote text-label-2">
+                  エネルギーを空欄にすると、P・F・Cから自動で計算されます。
+                </p>
+              </div>
+              <div className="space-y-3">
+                <Button type="submit" size="lg" block>
+                  保存
+                </Button>
+                <Button variant="destructive" size="lg" block onClick={() => setPendingDeleteDate(shownEdit.date)}>
+                  この日の記録を削除
+                </Button>
+              </div>
+            </form>
+          )}
+        </Sheet>
+
+        <ActionSheet
+          open={!!pendingDeleteDate}
+          title={lastDeleteRef.current ? `${longDate(lastDeleteRef.current)}の記録を削除しますか？` : '記録を削除しますか？'}
+          message="この操作は取り消せません。"
+          confirmLabel="記録を削除"
+          onConfirm={() => pendingDeleteDate && handleDeleteHistory(pendingDeleteDate)}
+          onCancel={() => setPendingDeleteDate(null)}
+        />
+      </div>
+    </MotionConfig>
+  );
+}
+
+/* A compact metric tile used on the Today screen. */
+function StatTile({ label, value, unit, note }: { label: string; value: React.ReactNode; unit: string; note: string }) {
+  return (
+    <Card className="flex min-w-0 flex-col p-3.5">
+      <p className="truncate text-caption font-medium text-label-2">{label}</p>
+      <p className="mt-1 flex flex-wrap items-baseline gap-x-1">
+        <span className="num text-title-2 font-bold text-label">{value}</span>
+        <span className="text-caption text-label-2">{unit}</span>
+      </p>
+      <p className="mt-auto pt-1 text-caption-2 text-label-2">{note}</p>
+    </Card>
   );
 }
