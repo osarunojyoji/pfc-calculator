@@ -1,17 +1,31 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
 
-const getGenAIClient = () => {
+// How long to wait for Gemini before giving up, so the user isn't left waiting for minutes.
+const TEXT_TIMEOUT_MS = 30_000;
+const IMAGE_TIMEOUT_MS = 45_000;
+
+const getGenAIClient = (timeoutMs = TEXT_TIMEOUT_MS) => {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY_MISSING");
   }
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
+};
+
+// Looking up nutrition values doesn't need deep reasoning; less thinking answers faster.
+const FAST_THINKING = { thinkingLevel: ThinkingLevel.LOW };
+
+const TIMEOUT_MESSAGE =
+  "AIの応答に時間がかかっています。少し待ってから、もう一度お試しください。";
+const isTimeoutError = (error: any) => {
+  const text = `${error?.name || ""} ${error?.message || ""} ${error?.cause?.name || ""}`;
+  return /abort|timed? ?out|deadline/i.test(text);
 };
 
 async function startServer() {
@@ -34,7 +48,7 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient();
+      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       const response = await ai.models.generateContent({
         model: "gemini-3.6-flash",
@@ -51,6 +65,7 @@ async function startServer() {
         ],
         config: {
           responseMimeType: "application/json",
+          thinkingConfig: FAST_THINKING,
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -111,6 +126,9 @@ async function startServer() {
     } catch (error: any) {
       console.error("Error analyzing food:", error);
       const errorMessage = error?.message || "";
+      if (isTimeoutError(error)) {
+        return res.status(504).json({ error: TIMEOUT_MESSAGE });
+      }
       if (errorMessage.includes("429") || errorMessage.includes("quota")) {
         return res
           .status(429)
@@ -136,7 +154,7 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient();
+      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       const response = await ai.models.generateContent({
         model: "gemini-3.6-flash",
@@ -161,6 +179,7 @@ async function startServer() {
         ],
         config: {
           responseMimeType: "application/json",
+          thinkingConfig: FAST_THINKING,
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -214,6 +233,9 @@ async function startServer() {
     } catch (error: any) {
       console.error("Error analyzing routine:", error);
       const errorMessage = error?.message || "";
+      if (isTimeoutError(error)) {
+        return res.status(504).json({ error: TIMEOUT_MESSAGE });
+      }
       if (errorMessage.includes("429") || errorMessage.includes("quota")) {
         return res
           .status(429)
@@ -239,7 +261,7 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient();
+      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       // MIMEタイプのサニタイズ（フロントエンドからの不正値や空値へのフォールバック）
       let finalMimeType = mimeType || "image/jpeg";
@@ -276,6 +298,7 @@ async function startServer() {
         ],
         config: {
           responseMimeType: "application/json",
+          thinkingConfig: FAST_THINKING,
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -339,6 +362,9 @@ async function startServer() {
     } catch (error: any) {
       console.error("Error analyzing image:", error);
       const errorMessage = error?.message || "";
+      if (isTimeoutError(error)) {
+        return res.status(504).json({ error: TIMEOUT_MESSAGE });
+      }
       
       if (errorMessage.includes("429") || errorMessage.includes("quota")) {
         return res
@@ -372,7 +398,7 @@ async function startServer() {
         });
       }
 
-      const ai = getGenAIClient();
+      const ai = getGenAIClient(req.body?.image ? IMAGE_TIMEOUT_MS : TEXT_TIMEOUT_MS);
 
       let finalMimeType = mimeType || "image/jpeg";
       if (!finalMimeType.startsWith("image/")) {
@@ -402,6 +428,7 @@ async function startServer() {
         ],
         config: {
           responseMimeType: "application/json",
+          thinkingConfig: FAST_THINKING,
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -447,6 +474,9 @@ async function startServer() {
     } catch (error: any) {
       console.error("Error scanning meal:", error);
       const errorMessage = error?.message || "";
+      if (isTimeoutError(error)) {
+        return res.status(504).json({ error: TIMEOUT_MESSAGE });
+      }
 
       if (errorMessage.includes("429") || errorMessage.includes("quota")) {
         return res.status(429).json({
