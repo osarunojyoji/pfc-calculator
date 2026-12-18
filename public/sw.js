@@ -1,8 +1,8 @@
 // Service worker: lets the installed app open without a connection.
 // Records live in localStorage / Firestore, so only the app's own files are cached here.
 // AI (/api/*) and other sites (Firebase, Google sign-in) always go to the network.
-const SHELL = 'pfc-shell-v1';
-const PRECACHE = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
+const SHELL = 'pfc-shell-v2';
+const PRECACHE = ['/', '/manifest.webmanifest', '/icons/icon-192.png?v=2', '/icons/apple-touch-icon.png?v=2'];
 
 self.addEventListener('install', event => {
   event.waitUntil(
